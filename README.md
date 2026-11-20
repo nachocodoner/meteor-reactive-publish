@@ -37,7 +37,11 @@ From your Meteor application, install the current stable release.
 meteor add nachocodoner:reactive-publish
 ```
 
-Once the beta is published, select it with `meteor add nachocodoner:reactive-publish@=1.2.0-beta.0`.
+To try the beta, install it explicitly.
+
+```sh
+meteor add nachocodoner:reactive-publish@=1.2.0-beta.0
+```
 
 ## Usage
 
@@ -480,7 +484,9 @@ If Chrome is already installed, `PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_SKIP_CHR
 avoids downloading additional browsers. Every PR runs lint, the benchmark harness unit
 tests, and client/server package tests on Meteor 3.3.2 and 3.6. The `test:types`
 check generates the declarations in a Meteor 3.6 app and type-checks its package imports.
-Use Meteor 3.6 or later to publish a release with native declaration metadata.
+Publish with Meteor 3.6 or later to include native declaration metadata.
+`npm run publish -- --release 3.6.1` stages the Atmosphere package in a temporary
+directory before publishing, excluding the benchmark and repository npm files.
 Pull requests that change the package runtime, its build configuration or the core test runner also run Meteor's core package tests. Each Mongo backend runs once on unmodified core and once with this package loaded. The same checks run on pushes to `master` and can be started manually. [Core verification guide](./bench/CORE-TESTING.md)
 
 See the [benchmark guide](./bench/README.md) for isolated databases, paired

@@ -25,12 +25,20 @@ const report = {
     'Compiled production and test watch sets, matching Meteor Isopack.getSourceFilesUnderSourceRoot source selection. This is not an upload or a publish command.',
   packages: [],
 };
-const forbidden =
-  /^(bench|scripts|meteor-core|node_modules)\/|\.(cpuprofile|heapsnapshot)$/;
+const repositoryDirectories = /^(bench|scripts|meteor-core|build|dist)\//;
+const repositoryFiles = new Set([
+  'eslint.config.js',
+  'EXPERIMENTAL-REACTIVITY.md',
+  'package.json',
+  'package-lock.json',
+]);
+const localArtifacts = /(^|\/)node_modules\/|\.(cpuprofile|heapsnapshot)$/;
+const testSources = /^lib\/(?:.*\.tests\.js|testHelpers\.js)$/;
 for (const name of [
   'nachocodoner_reactive-publish',
   'local-test_nachocodoner_reactive-publish',
 ]) {
+  const isTestBuild = name.startsWith('local-test_');
   const info = JSON.parse(
     fs.readFileSync(path.join(values.isopacks, name, 'isopack-buildinfo.json'))
   );
@@ -66,7 +74,13 @@ for (const name of [
     name,
     builtBy: info.builtBy,
     files,
-    forbidden: files.filter((file) => forbidden.test(file.path)),
+    forbidden: files.filter(
+      ({ path }) =>
+        repositoryDirectories.test(path) ||
+        repositoryFiles.has(path) ||
+        localArtifacts.test(path) ||
+        (!isTestBuild && testSources.test(path))
+    ),
   });
 }
 report.passed = report.packages.every(
