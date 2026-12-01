@@ -40,7 +40,7 @@ meteor add nachocodoner:reactive-publish
 To try the beta, install it explicitly.
 
 ```sh
-meteor add nachocodoner:reactive-publish@=1.2.0-beta.0
+meteor add nachocodoner:reactive-publish@=1.2.0-beta.3
 ```
 
 ## Usage
@@ -173,6 +173,10 @@ Meteor.publish('recent-posts', function () {
 ### Reactive Derived Data Publish
 
 These examples show how to publish derived data reactively, allowing clients to receive updates without restarting subscriptions.
+
+Client `sub.setData(path, value)` returns a promise that waits for the server's acknowledgment. It rejects with `subscription-data-unavailable` when the subscription is no longer active. A sent write interrupted before its result is known can reject with `invocation-failed`. This does not prove the write was not applied, and the library does not automatically replay it. After reconnecting, wait for readiness, confirm the current user, and inspect current metadata before deciding to submit a new write.
+
+Metadata belongs to the current server publication and resets when login or logout replaces that publication. Clients can write metadata, so server authorization must use the current user and trusted records rather than metadata values.
 
 #### Infinite scrolling and counts
 
@@ -488,6 +492,14 @@ Publish with Meteor 3.6 or later to include native declaration metadata.
 `npm run publish -- --release 3.6.1` stages the Atmosphere package in a temporary
 directory before publishing, excluding the benchmark and repository npm files.
 Pull requests that change the package runtime, its build configuration or the core test runner also run Meteor's core package tests. Each Mongo backend runs once on unmodified core and once with this package loaded. The same checks run on pushes to `master` and can be started manually. [Core verification guide](./bench/CORE-TESTING.md)
+
+After `npm run bench:setup`, run `npm run test:observers -- native` or
+`npm run test:observers -- redis` for the live DDP cursor regressions. Both
+start a temporary Meteor app and Mongo replica set. The Redis lane also needs
+`redis-server` and `redis-cli` on `PATH`; it starts its own server and uses
+`cultofcoders:redis-oplog@3.0.1`. Applications using Mongo's native oplog do
+not need Redis. The tests cover cold readiness, actual reads vs. returned
+cursors, consecutive parent changes, and restoring a withdrawn result.
 
 See the [benchmark guide](./bench/README.md) for isolated databases, paired
 comparisons, calibration, profiling, and interpretation of measurements.
