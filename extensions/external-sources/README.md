@@ -1,6 +1,6 @@
 # Reactive publications from external sources
 
-This experimental, server-only companion package lets an autorun read and return documents from another system. The PostgreSQL and Firestore examples run the same publication and the same Minimongo client. Each application installs only its own database SDK. Install the two local Atmosphere packages from this branch in an application's `packages/` directory or through `METEOR_PACKAGE_DIRS`. The example runner does this automatically. [Run PostgreSQL locally](../../examples/postgres/README.md) · [Run the local Firestore emulator](../../examples/firestore/README.md)
+This experimental, server-only companion package lets an autorun read and return documents from another system. PostgreSQL and Firestore publish the same task view. The Gitea example publishes open issues from a REST API and signed webhooks using Node's built-in `fetch`. Each application installs only the drivers it uses. Install the two local Atmosphere packages from this branch in an application's `packages/` directory or through `METEOR_PACKAGE_DIRS`. The example runner does this automatically. [PostgreSQL](../../examples/postgres/README.md) · [Firestore](../../examples/firestore/README.md) · [REST and webhooks with Gitea](../../examples/gitea/README.md)
 
 ```js
 import pg from 'pg';
@@ -95,7 +95,16 @@ The PostgreSQL adapter parameterizes all values, including limits, and accepts s
 
 ## Extending to an API or webhook
 
-A service with a snapshot endpoint and a verified webhook receiver can implement the same contract. In this example the service returns public rows, and its receiver emits a local event **after** the updated snapshot is readable.
+A verified webhook, SDK callback, SSE message or WebSocket message can wake the same autorun. Choose the source contract based on what the provider delivers. The runnable Gitea example uses an issue webhook and a bounded REST read. [Try the local example](../../examples/gitea/README.md)
+
+| What the service provides | How to connect it |
+| --- | --- |
+| A readable snapshot and a change signal | Implement `read` and `watch(invalidate)`. Call `invalidate()` once the updated snapshot is readable and again after reconnecting across a gap. |
+| A subscription delivering the initial query result and complete updates | Use `observe(selector, options, { next, error })` for reactive reads. Pass complete ordered snapshots to `next` and return the unsubscribe function. Supply `read` for one-shot access. |
+| Only row deltas or transient messages | Use a snapshot endpoint if available. Otherwise the adapter must bootstrap and maintain the query's state, stable IDs and membership, and handle gaps or replay before it can emit complete results. |
+| REST reads without any change feed | A `watch` can start a polling timer, call `invalidate()` on each tick and clear the timer in `stop()`. Choose the interval according to the provider's rate limits and acceptable staleness. |
+
+In this example, the endpoint returns current public issues and the verified receiver emits a local event.
 
 ```js
 const Issues = new ExternalCollection('public_issues', {
