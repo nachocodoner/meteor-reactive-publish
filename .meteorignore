@@ -18,3 +18,7 @@ node_modules/
 /dist/
 *.cpuprofile
 *.heapsnapshot
+
+# Companion package and standalone demonstration app.
+/extensions/
+/examples/
