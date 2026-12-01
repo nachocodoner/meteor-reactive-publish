@@ -12,7 +12,7 @@ const pool = new pg.Pool(config);
 pool.on('error', (error) => console.error(error.message));
 const Tasks = new ExternalCollection('public_tasks', postgresSource({
   pool, createClient: () => new pg.Client(config),
-  table: 'tasks', columns: ['title', 'done', 'priority'], channel: 'tasks_changed',
+  table: 'tasks', columns: ['title', 'done', 'priority'],
 }));
 
 Meteor.publish('tasks.open', function () {
@@ -21,6 +21,14 @@ Meteor.publish('tasks.open', function () {
 ```
 
 On the client, declare `new Mongo.Collection('public_tasks', { defineMutationMethods: false })`, subscribe to `tasks.open`, and query that local collection. Supply a client-side sort when displaying an ordered result. For derived subscription metadata, a server autorun can instead read `await Tasks.find(filter).fetchAsync()` and pass a summary to `await this.setData('summary', value)`.
+
+## PostgreSQL notification setup
+
+Omit the `channel` option for automatic setup. The first reactive consumer derives a stable channel from the schema and table, installs a trigger function and an AFTER statement trigger in one transaction, then issues `LISTEN` before reading the initial snapshot. PostgreSQL fires the trigger on every qualifying statement and sends notifications at commit. A one-shot read outside an autorun only reads the table.
+
+The first installation needs a listener login with `CREATE` on the schema and `TRIGGER` on the table, in addition to normal schema access. Multiple Meteor processes starting together reuse one installation. The database objects persist when the app stops. Subsequent consumers verify and reuse them, including with a read-only login. The installer reports a conflict if an existing object under its generated name is incompatible or the trigger has been disabled. [PostgreSQL trigger privileges](https://www.postgresql.org/docs/17/sql-createtrigger.html)
+
+If migrations already install a trigger, pass its channel name, for example `channel: 'tasks_changed'`. The adapter then issues `LISTEN` directly and leaves setup to the migration. Keep this option for a deployment using the original demo trigger if you want to reuse it.
 
 ## Starting point and design decision
 
@@ -51,7 +59,7 @@ On Meteor 3.3.2 the core Mongo driver chooses eligible oplog tailing when an opl
 
 | Mechanism | Outside writes and transaction behavior | Recovery and operating cost |
 | --- | --- | --- |
-| Statement trigger with `LISTEN/NOTIFY` | Ordinary SQL inserts, updates, deletes and truncates on the configured table signal at commit. A rollback sends nothing. Equal channel/payload notifications in one transaction can coalesce. Our empty payload carries no record, row image or operation. | Install a trigger with schema privileges. Keep a dedicated listening session outside transactions. Events during disconnect are lost. Commit a fresh `LISTEN` and read again. |
+| Statement trigger with `LISTEN/NOTIFY` | Ordinary SQL inserts, updates, deletes and truncates on the configured table signal at commit. A rollback sends nothing. Equal channel/payload notifications in one transaction can coalesce. Our empty payload carries no record, row image or operation. | The adapter installs the trigger on first reactive use by default. Keep a dedicated listening session outside transactions. Events during disconnect are lost. Commit a fresh `LISTEN` and read again. |
 | Logical decoding / logical replication | WAL-backed transactions can identify changed rows independently of the writing application. Available old values and keys depend on replica identity and the plugin or publication. Row images still do not describe an arbitrary query's resulting window. | Configure logical WAL, slots, permissions and an appropriate consumer. Persist progress, handle replay, bootstrap a consistent snapshot and monitor WAL retention and slot health. Useful when re-querying an entire table's consumers becomes too expensive. |
 | Explicit adapter invalidation | Easy to signal after an adapter-controlled write commits. Every other writer needs a way to deliver the same signal across server processes. | No database listener. Direct SQL and other uninstrumented writers can leave consumers stale indefinitely. |
 | Periodic snapshot polling | Sees committed state regardless of writer and needs only read privileges. Intermediate states between polls can disappear. | Predictable staleness during healthy operation, repeated reads even at idle, and straightforward recovery on the next successful poll. Suitable for APIs without a usable change signal. |

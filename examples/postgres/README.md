@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open [the local app](http://127.0.0.1:3000). On a new demo database the first two tasks are “Inspect the publication” and “Edit a row with psql”. Docker runs `schema.sql` when initializing an empty database. The example derives local Atmosphere package links in a temporary directory on startup, and uses the committed Meteor and npm version locks. The source packages have no npm dependency on `pg`.
+Open [the local app](http://127.0.0.1:3000). On a new demo database the first two tasks are “Inspect the publication” and “Edit a row with psql”. Docker initializes the table and seed rows from `schema.sql`. Opening the app starts the first reactive subscription, which installs the notification trigger automatically. The example derives local Atmosphere package links in a temporary directory on startup, and uses the committed Meteor and npm version locks. The source packages have no npm dependency on `pg`.
 
 In a second terminal, from `examples/postgres`, edit the table directly. The new row appears first. Marking it done withdraws it while the subscription stays open.
 
@@ -32,7 +32,7 @@ To exercise the server-side collection API against the same app, run the shell e
 ./crud.sh
 ```
 
-For another database, apply `schema.sql` to an empty demo database as its owner and set `DATABASE_URL` in the server environment. A production reader can use a separate login with SELECT privileges. Grant writes only to the backend roles that require them. Normal writers automatically fire the trigger. Keep the listener connected to a session-capable PostgreSQL endpoint and read from a database that sees the notified commit. Reads from a lagging replica can miss that state.
+For another database, apply `schema.sql` to an empty demo database as its owner and set `DATABASE_URL` in the server environment. For automatic first-time setup the listener login needs CREATE on the schema and TRIGGER on the table. After installation, a reader with schema access and SELECT can reuse it. If a migration owns an existing trigger, pass its channel to `postgresSource`. Grant writes only to the backend roles that require them. Normal writers automatically fire the trigger. Keep the listener connected to a session-capable PostgreSQL endpoint and read from a database that sees the notified commit. Reads from a lagging replica can miss that state.
 
 Stop Meteor with Ctrl+C. To stop the example database, run `docker compose -p external-publication-demo stop`. The app uses Meteor's local Mongo process for framework services. Task data lives in PostgreSQL.
 
@@ -47,7 +47,7 @@ npm run test:ci -- --release 3.3.2
 npm run test:ci -- --release 3.6
 ```
 
-The PostgreSQL test creates a uniquely named schema in the demo database and removes it on exit. It checks read filters, deterministic limits, CRUD, nulls, rollback, and a committed write during a real listener disconnect. The browser test drives an independent SQL session and verifies inserts, changed fields, deletes, filter entry and exit, top-three backfill, and overlapping DDP subscription lifetimes. Run it against a dedicated seeded demo. It checks that the last browser releases the server listener. Set `APP_URL` when starting Meteor on another port.
+The PostgreSQL tests use disposable schemas. They verify automatic installation during concurrent startups, reuse in a read-only session, and compatibility with an explicitly configured channel. They also check read filters, deterministic limits, CRUD, nulls, rollback, and a committed write during a real listener disconnect. The browser test drives an independent SQL session and verifies inserts, changed fields, deletes, filter entry and exit, top-three backfill, and overlapping DDP subscription lifetimes. Run it against a dedicated seeded demo. It checks that the last browser releases the server listener. Set `APP_URL` when starting Meteor on another port.
 
 Run the companion's Tinytests from the repository root.
 
@@ -64,7 +64,7 @@ The local reference run used PostgreSQL 17.12, node-postgres 8.23.1 and headless
 | --- | --- |
 | Base package client and server suite | 182 passed on Meteor 3.3.2 and 182 on 3.6 |
 | Companion package contract and mixed Mongo/external publication | 6 passed on each release |
-| PostgreSQL CRUD, rollback, disconnect and resnapshot | Passed against PostgreSQL 17.12 |
+| PostgreSQL automatic setup, migration-managed channel, CRUD, rollback and resnapshot | Passed against PostgreSQL 17.12 |
 | SQL writes from a separate process through DDP to browser Minimongo | Passed on Meteor 3.6 |
 | Server-side CRUD via the Meteor shell | Returned the updated task and removed its test row |
 

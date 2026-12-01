@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 function identifier(value) {
   if (
     typeof value !== 'string' ||
@@ -35,7 +37,7 @@ function primaryKey(value) {
 
 // A fresh dedicated pg.Client for every connection attempt. Queries use a
 // separate pool, so a checked-out listener cannot starve the first SELECT.
-function watchChannel(createClient, channel, invalidate) {
+function watchChannel(createClient, channel, invalidate, prepare) {
   let client,
     timer,
     stopped = false,
@@ -80,6 +82,8 @@ function watchChannel(createClient, channel, invalidate) {
       });
       await current.connect();
       if (client !== current) return;
+      if (prepare) await prepare(current);
+      if (client !== current) return;
       await current.query('LISTEN ' + identifier(channel));
       if (client !== current) return;
       delay = 100;
@@ -106,6 +110,65 @@ function watchChannel(createClient, channel, invalidate) {
   };
 }
 
+// PostgreSQL has no CREATE CHANNEL. The trigger sends to the same stable
+// name that every application instance derives from the qualified table.
+async function installNotifications(client, relation, schema, channel) {
+  const name = identifier(channel);
+  const fn = identifier(schema) + '.' + name;
+  const body = `BEGIN PERFORM pg_catalog.pg_notify('${channel}', ''); RETURN NULL; END;`;
+  await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+  try {
+    // A second process can see the first installation after the lock releases.
+    await client.query(
+      'SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))',
+      [channel]
+    );
+    // pg_trigger.tgtype combines INSERT (4), DELETE (8), UPDATE (16)
+    // and TRUNCATE (32). AFTER and FOR EACH STATEMENT contribute zero.
+    const {
+      rows: [state],
+    } = await client.query(
+      `SELECT p.oid IS NOT NULL AS has_function,
+              (p.prosrc = $4 AND NOT p.prosecdef AND p.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype
+               AND p.prolang = (SELECT oid FROM pg_catalog.pg_language WHERE lanname = 'plpgsql')) AS managed_function,
+              t.tgname AS trigger,
+              (t.tgfoid = p.oid AND t.tgenabled IN ('O', 'A')
+               AND t.tgtype = 60 AND t.tgqual IS NULL AND t.tgnargs = 0
+               AND NOT t.tgisinternal) AS managed_trigger
+       FROM (SELECT pg_catalog.to_regprocedure($1) AS fn, $2::pg_catalog.regclass AS rel) r
+       LEFT JOIN pg_catalog.pg_proc p ON p.oid = r.fn
+       LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = r.rel AND t.tgname = $3`,
+      [fn + '()', relation, channel, body]
+    );
+    if (
+      (state.has_function && !state.managed_function) ||
+      (state.trigger && !state.managed_trigger)
+    )
+      throw new Error(
+        'Conflicting or disabled PostgreSQL notification objects on ' + relation
+      );
+    if (!state.has_function)
+      await client.query(
+        `CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$${body}$$`
+      );
+    if (!state.trigger) {
+      await client.query(`CREATE TRIGGER ${name} AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+        ON ${relation} FOR EACH STATEMENT EXECUTE FUNCTION ${fn}()`);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error.code === '42501' || error.code === '25006')
+      throw new Error(
+        'PostgreSQL notification setup for ' +
+          relation +
+          ' requires CREATE on the schema and TRIGGER on the table. Provision once with those privileges or supply a migration-managed channel.',
+        { cause: error }
+      );
+    throw error;
+  }
+}
+
 export function postgresSource({
   pool,
   createClient,
@@ -119,6 +182,11 @@ export function postgresSource({
       'Provide a pg.Pool and a factory for a dedicated pg.Client'
     );
   const relation = identifier(schema) + '.' + identifier(table);
+  const automatic = channel === undefined;
+  if (automatic)
+    channel =
+      'rp_notify_' +
+      createHash('sha256').update(relation).digest('hex').slice(0, 32);
   identifier(channel);
   if (
     !Array.isArray(columns) ||
@@ -146,7 +214,15 @@ export function postgresSource({
   }
 
   return {
-    watch: (invalidate) => watchChannel(createClient, channel, invalidate),
+    watch: (invalidate) =>
+      watchChannel(
+        createClient,
+        channel,
+        invalidate,
+        automatic
+          ? (client) => installNotifications(client, relation, schema, channel)
+          : undefined
+      ),
     async read(selector = {}, options = {}) {
       for (const [key] of entries(options))
         if (key !== 'sort' && key !== 'limit')

@@ -21,7 +21,6 @@ export const Tasks = new ExternalCollection(
   postgresSource({
     table: 'tasks',
     columns: ['title', 'done', 'priority'],
-    channel: 'tasks_changed',
     pool,
     createClient: () =>
       new pg.Client({

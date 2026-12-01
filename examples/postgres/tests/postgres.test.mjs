@@ -36,11 +36,7 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
       new URL('../schema.sql', import.meta.url),
       'utf8'
     );
-    await external.query(
-      sql
-        .replaceAll('public.', schema + '.')
-        .replaceAll('tasks_changed', schema)
-    );
+    await external.query(sql.replaceAll('public.', schema + '.'));
     await external.query(
       'ALTER TABLE ' + schema + '.tasks ADD COLUMN note text'
     );
@@ -48,7 +44,6 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
       pool,
       schema,
       table: 'tasks',
-      channel: schema,
       columns: ['title', 'done', 'priority', 'note'],
       createClient() {
         const client = new pg.Client(config);
@@ -130,6 +125,92 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
       await external.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
     } finally {
       await Promise.all([external.end(), pool.end()]);
+    }
+  }
+});
+
+test('automatic setup is concurrent, persistent and compatible with a migration-owned channel', async () => {
+  const schema = 'setup_' + randomUUID().replaceAll('-', '');
+  const pool = new pg.Pool(config);
+  const admin = new pg.Client(config);
+  const handles = [];
+  const source = (options = {}, readOnly = false) =>
+    postgresSource({
+      pool,
+      schema,
+      table: 'items',
+      columns: ['label'],
+      createClient: () =>
+        new pg.Client(
+          readOnly
+            ? { ...config, options: '-c default_transaction_read_only=on' }
+            : config
+        ),
+      ...options,
+    });
+  const watch = (adapter, notify = () => {}) => {
+    const handle = adapter.watch(notify);
+    handles.push(handle);
+    return handle.ready;
+  };
+  const names = async () =>
+    (
+      await admin.query(
+        'SELECT tgname FROM pg_catalog.pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal ORDER BY tgname',
+        [schema + '.items']
+      )
+    ).rows.map((row) => row.tgname);
+  try {
+    await admin.connect();
+    await admin.query('CREATE SCHEMA ' + schema);
+    await admin.query(
+      'CREATE TABLE ' + schema + '.items (id text PRIMARY KEY, label text)'
+    );
+    assert.deepEqual(await names(), []);
+    await assert.rejects(watch(source({}, true)), /Provision once/);
+    assert.deepEqual(await names(), []);
+    let first = 0,
+      second = 0;
+    await Promise.all([
+      watch(source(), () => first++),
+      watch(source(), () => second++),
+    ]);
+    const installed = await names();
+    assert.equal(installed.length, 1);
+    await admin.query(
+      'INSERT INTO ' + schema + ".items VALUES ('one', 'outside')"
+    );
+    await until(() => first === 1 && second === 1);
+    for (const handle of handles.splice(0)) handle.stop();
+
+    // A read-only session can reuse an existing installation without DDL.
+    await watch(source({}, true));
+    assert.deepEqual(await names(), installed);
+    await admin.query(
+      'ALTER TABLE ' + schema + '.items DISABLE TRIGGER ' + installed[0]
+    );
+    await assert.rejects(watch(source()), /Conflicting or disabled/);
+
+    // A migration can own a different trigger and channel entirely.
+    const manual = schema + '_custom';
+    await admin.query(`CREATE FUNCTION ${schema}.custom_notify() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_notify('${manual}', ''); RETURN NULL; END; $$`);
+    await admin.query(`CREATE TRIGGER custom_notify AFTER INSERT ON ${schema}.items
+      FOR EACH STATEMENT EXECUTE FUNCTION ${schema}.custom_notify()`);
+    const before = await names();
+    let changes = 0;
+    await watch(source({ channel: manual }, true), () => changes++);
+    await admin.query(
+      'INSERT INTO ' + schema + ".items VALUES ('two', 'outside')"
+    );
+    await until(() => changes === 1);
+    assert.deepEqual(await names(), before);
+  } finally {
+    for (const handle of handles) handle.stop();
+    try {
+      await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    } finally {
+      await Promise.all([admin.end(), pool.end()]);
     }
   }
 });
