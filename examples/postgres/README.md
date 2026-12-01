@@ -1,6 +1,6 @@
 # Publish open tasks from PostgreSQL
 
-Edit a row with SQL and watch the task list change in Meteor. PostgreSQL stores the tasks. The browser reads the three highest-priority open ones from Minimongo.
+This demo uses `postgresSource`, the PostgreSQL adapter included in the Reactive Publish v2 beta. Edit a row with SQL and watch the browser's list of the three highest-priority open tasks update in Minimongo.
 
 ## Run
 
