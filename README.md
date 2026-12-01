@@ -20,7 +20,7 @@
   - [Two autoruns in one publication](#two-autoruns-in-one-publication)
   - [Nest an autorun inside a lookup](#nest-an-autorun-inside-a-lookup)
   - [Publish derived data](#reactive-derived-data-publish)
-  - [Publish PostgreSQL rows and other external sources (experimental)](./extensions/external-sources/README.md)
+  - [Publish PostgreSQL rows and Firestore query results (experimental)](./extensions/external-sources/README.md)
 - [Choosing an autorun option](#choosing-an-autorun-option)
   - [Recount when documents enter or leave a query](#recount-when-documents-enter-or-leave-a-query)
   - [Return a live cursor without repeating the lookup](#return-a-live-cursor-without-repeating-the-lookup)

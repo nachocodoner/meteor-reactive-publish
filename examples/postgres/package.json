@@ -2,10 +2,10 @@
   "name": "external-publication-example",
   "private": true,
   "scripts": {
-    "start": "node run.mjs app",
+    "start": "node ../run.mjs app",
     "test": "node --test tests/postgres.test.mjs",
     "test:browser": "node --test tests/browser.test.mjs",
-    "test:contract": "node run.mjs test"
+    "test:contract": "node ../run.mjs test"
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",
@@ -15,7 +15,7 @@
   "meteor": {
     "mainModule": {
       "server": "server/main.js",
-      "client": "client/main.js"
+      "client": "client/shared/main.js"
     }
   }
 }

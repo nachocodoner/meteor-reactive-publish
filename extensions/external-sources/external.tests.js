@@ -237,3 +237,159 @@ Tinytest.addAsync(
     assert.equal(stops, 2);
   }
 );
+
+Tinytest.addAsync(
+  'External sources - native snapshots supply the first and later reads without refetching',
+  async () => {
+    const observers = [];
+    let reads = 0,
+      group = 'a';
+    const collection = new ExternalCollection('stream', {
+      async read() {
+        reads++;
+        return [{ _id: 'once' }];
+      },
+      observe(selector, options, callbacks) {
+        const sub = { selector, options, ...callbacks, stops: 0 };
+        observers.push(sub);
+        return () => sub.stops++;
+      },
+    });
+    const seen = [];
+    const comp = AsyncTracker.autorun(async () => {
+      const rows = await collection.find({ group }).fetchAsync();
+      seen.push(rows.map((row) => row._id));
+      rows.length = 0;
+    });
+    try {
+      assert.equal(observers.length, 1);
+      assert.deepEqual(seen, []);
+      observers[0].next([]);
+      await until(() => seen.length === 1);
+      observers[0].next([{ _id: 'initial' }]);
+      await until(() => seen.at(-1)?.[0] === 'initial');
+      const count = seen.length;
+      observers[0].next([{ _id: 'initial' }]);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(seen.length, count);
+      await comp.run();
+      assert.deepEqual(seen.at(-1), ['initial']);
+      assert.equal(observers.length, 1);
+      group = 'b';
+      const changing = comp.run();
+      await until(() => observers.length === 2);
+      observers[1].next([{ _id: 'replacement' }]);
+      await changing;
+      assert.equal(observers[0].stops, 1);
+      assert.deepEqual(observers[1].selector, { group: 'b' });
+      observers[0].next([{ _id: 'retired' }]);
+      comp.stop();
+      observers[1].next([{ _id: 'late' }]);
+      assert.deepEqual(seen.at(-1), ['replacement']);
+      assert.equal(observers[1].stops, 1);
+      assert.equal(reads, 0);
+      assert.deepEqual(await collection.find().fetchAsync(), [{ _id: 'once' }]);
+      assert.equal(reads, 1);
+    } finally {
+      comp.stop();
+    }
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - independent native subscriptions converge during an in-flight run',
+  async () => {
+    const observers = [];
+    const stream = new ExternalCollection('stream', {
+      read() {
+        throw new Error('Unexpected refetch');
+      },
+      observe(selector, options, callbacks) {
+        observers.push(callbacks);
+        return () => {
+          callbacks.stopped = true;
+        };
+      },
+    });
+    const first = [],
+      second = [];
+    const gate = deferred();
+    const slow = AsyncTracker.autorun(async () => {
+      const [row] = await stream.find().fetchAsync();
+      first.push(row._id);
+      if (first.length === 1) await gate.promise;
+    });
+    const peer = AsyncTracker.autorun(async () => {
+      const [row] = await stream.find().fetchAsync();
+      second.push(row._id);
+    });
+    try {
+      assert.equal(observers.length, 2);
+      observers[0].next([{ _id: 'first' }]);
+      observers[1].next([{ _id: 'peer' }]);
+      await until(() => first.length && second.length);
+      observers[0].next([{ _id: 'intermediate' }]);
+      observers[0].next([{ _id: 'latest' }]);
+      gate.resolve();
+      await until(() => first.at(-1) === 'latest');
+      slow.stop();
+      assert.equal(observers[0].stopped, true);
+      assert.ok(!observers[1].stopped);
+      assert.deepEqual(second, ['peer']);
+      observers[1].next([{ _id: 'still-open' }]);
+      await until(() => second.at(-1) === 'still-open');
+    } finally {
+      gate.resolve();
+      slow.stop();
+      peer.stop();
+    }
+    assert.equal(observers[1].stopped, true);
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - native listener failures and stop before initial snapshot',
+  async () => {
+    for (const phase of ['initial error', 'live error', 'pending stop']) {
+      let events,
+        stops = 0;
+      const collection = new ExternalCollection('stream', {
+        read() {
+          throw new Error('Unexpected refetch');
+        },
+        observe(selector, options, callbacks) {
+          events = callbacks;
+          return () => stops++;
+        },
+      });
+      let outcome;
+      const comp = AsyncTracker.autorun(async () => {
+        try {
+          outcome = await collection.find().fetchAsync();
+        } catch (error) {
+          outcome = error;
+        }
+      });
+      try {
+        if (phase === 'live error') {
+          events.next([{ _id: 'first' }]);
+          await until(() => Array.isArray(outcome));
+        }
+        if (phase === 'pending stop') {
+          comp.stop();
+          await until(() => Array.isArray(outcome));
+          assert.deepEqual(outcome, []);
+        } else {
+          const failed = new Error('listener failed');
+          events.error(failed);
+          await until(() => outcome === failed);
+        }
+        events.next([{ _id: 'late' }]);
+        comp.stop();
+        assert.equal(stops, 1);
+      } finally {
+        comp.stop();
+      }
+    }
+  }
+);

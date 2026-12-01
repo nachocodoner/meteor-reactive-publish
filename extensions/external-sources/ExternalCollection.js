@@ -6,7 +6,7 @@ const computations = new WeakMap();
 
 // Keep a source across consecutive runs. A computation that switches sources
 // releases its old listener after its new dependencies have been established.
-function track(collection, computation) {
+function track(cursor, computation) {
   let state = computations.get(computation);
   if (!state) {
     state = { active: new Set(), seen: new Set() };
@@ -26,13 +26,21 @@ function track(collection, computation) {
       computations.delete(computation);
     });
   }
-  state.seen.add(collection);
-  if (!state.active.has(collection)) {
-    collection.retain();
-    state.active.add(collection);
+  const { collection } = cursor;
+  let resource = collection;
+  if (typeof collection.source.observe === 'function') {
+    resource =
+      [...state.active].find(
+        (entry) => entry instanceof ObservedQuery && entry.matches(cursor)
+      ) || new ObservedQuery(cursor);
   }
-  collection.dependency.depend();
-  return collection.listener.ready;
+  state.seen.add(resource);
+  if (!state.active.has(resource)) {
+    resource.retain();
+    state.active.add(resource);
+  }
+  resource.dependency.depend();
+  return resource;
 }
 
 function safeKey(value) {
@@ -72,6 +80,127 @@ function validateSnapshot(rows) {
   return rows;
 }
 
+// Both protocols use the same scheduler. Keep driver callbacks outside the
+// publication context and preserve one trailing pass if a run is in flight.
+function openListener(dependency, start) {
+  let active = true,
+    dirty = false,
+    pending = false;
+  function invalidate() {
+    if (!active) return;
+    dirty = true;
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() =>
+      observeUntracked(async () => {
+        try {
+          while (dirty && active) {
+            dirty = false;
+            await dependency.changed();
+          }
+        } finally {
+          pending = false;
+        }
+      })
+    );
+  }
+  const handle = observeUntracked(() => start(invalidate));
+  if (
+    typeof handle?.stop !== 'function' ||
+    typeof handle.ready?.then !== 'function'
+  ) {
+    active = false;
+    if (typeof handle?.stop === 'function') handle.stop();
+    throw new TypeError('watch must return { ready: Promise, stop() }');
+  }
+  return {
+    // PostgreSQL renews readiness when its listening session disconnects.
+    get ready() {
+      return handle.ready;
+    },
+    stop() {
+      active = false;
+      handle.stop();
+    },
+  };
+}
+
+class ObservedQuery {
+  constructor(cursor) {
+    this.cursor = cursor;
+    this.dependency = new AsyncTracker.Dependency();
+  }
+
+  matches({ collection, selector, options }) {
+    const exact = { keyOrderSensitive: true };
+    return (
+      this.cursor.collection === collection &&
+      EJSON.equals(this.cursor.selector, selector, exact) &&
+      EJSON.equals(this.cursor.options, options, exact)
+    );
+  }
+
+  retain() {
+    const { collection, selector, options } = this.cursor;
+    this.listener = openListener(this.dependency, (invalidate) => {
+      let settle,
+        unsubscribe,
+        closed = false;
+      const ready = new Promise((resolve) => {
+        settle = resolve;
+      });
+      const stop = () => {
+        closed = true;
+        settle();
+        const detach = unsubscribe;
+        unsubscribe = undefined;
+        detach?.();
+      };
+      const error = (failure) => {
+        if (closed) return;
+        this.failure =
+          failure instanceof Error ? failure : new Error(String(failure));
+        stop();
+        if (this.rows !== undefined) invalidate();
+      };
+      const next = (rows) => {
+        if (closed) return;
+        const initial = this.rows === undefined;
+        try {
+          validateSnapshot(rows);
+          if (!initial && EJSON.equals(this.rows, rows)) return;
+          this.rows = EJSON.clone(rows);
+        } catch (failure) {
+          error(failure);
+          return;
+        }
+        if (initial) settle();
+        else invalidate();
+      };
+      unsubscribe = collection.source.observe(selector, options, {
+        next,
+        error,
+      });
+      if (typeof unsubscribe !== 'function') {
+        closed = true;
+        throw new TypeError('observe must return an unsubscribe function');
+      }
+      // Some providers deliver an error before returning the handle.
+      if (closed) stop();
+      return { ready, stop };
+    });
+  }
+
+  snapshot() {
+    if (this.failure) throw this.failure;
+    return EJSON.clone(this.rows);
+  }
+
+  release() {
+    this.listener.stop();
+  }
+}
+
 class ExternalCursor {
   constructor(collection, selector, options) {
     this.collection = collection;
@@ -83,8 +212,10 @@ class ExternalCursor {
     const computation = AsyncTracker.currentComputation();
     if (computation) {
       if (computation.stopped) return [];
-      await track(this.collection, computation);
+      const resource = track(this, computation);
+      await resource.listener.ready;
       if (computation.stopped) return [];
+      if (resource instanceof ObservedQuery) return resource.snapshot();
     }
     const rows = await this.collection.source.read(this.selector, this.options);
     return computation?.stopped ? [] : validateSnapshot(rows);
@@ -115,10 +246,11 @@ export class ExternalCollection {
       !safeKey(name) ||
       !source ||
       typeof source.read !== 'function' ||
-      typeof source.watch !== 'function'
+      (typeof source.watch !== 'function' &&
+        typeof source.observe !== 'function')
     )
       throw new TypeError(
-        'ExternalCollection requires a collection name and source.read and source.watch functions'
+        'ExternalCollection requires a name, read and either watch or observe'
       );
     this.name = name;
     this.source = source;
@@ -128,45 +260,15 @@ export class ExternalCollection {
 
   retain() {
     if (!this.users) {
-      // Detach driver callbacks from the computation that opened the listener.
-      const token = {};
-      this.token = token;
-      const invalidate = () => {
-        if (this.token !== token) return;
-        token.dirty = true;
-        if (token.pending) return;
-        token.pending = true;
-        queueMicrotask(() =>
-          observeUntracked(async () => {
-            try {
-              while (token.dirty && this.token === token) {
-                token.dirty = false;
-                await this.dependency.changed();
-              }
-            } finally {
-              token.pending = false;
-            }
-          })
-        );
-      };
-      this.listener = observeUntracked(() => this.source.watch(invalidate));
-      if (
-        !this.listener ||
-        typeof this.listener.stop !== 'function' ||
-        typeof this.listener.ready?.then !== 'function'
-      ) {
-        this.token = null;
-        if (typeof this.listener?.stop === 'function') this.listener.stop();
-        this.listener = null;
-        throw new TypeError('watch must return { ready: Promise, stop() }');
-      }
+      this.listener = openListener(this.dependency, (invalidate) =>
+        this.source.watch(invalidate)
+      );
     }
     this.users++;
   }
 
   release() {
     if (--this.users === 0) {
-      this.token = null;
       const listener = this.listener;
       this.listener = null;
       listener.stop();

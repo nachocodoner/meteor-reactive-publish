@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const app = fileURLToPath(new URL('.', import.meta.url));
-const root = path.resolve(app, '../..');
+const app = process.cwd();
+const root = fileURLToPath(new URL('../', import.meta.url));
 const extension = path.join(root, 'extensions/external-sources');
 const testing = process.argv[2] === 'test';
 const packages = fs.mkdtempSync(
@@ -18,10 +18,17 @@ fs.symlinkSync(extension, path.join(packages, 'external-sources'), 'dir');
 const env = { ...process.env, METEOR_PACKAGE_DIRS: packages };
 let command = 'meteor';
 let args = ['run'];
+const flags = process.argv.slice(3);
 if (testing) {
   const require = createRequire(path.join(root, 'package.json'));
   command = process.execPath;
   args = [require.resolve('@zodern/mtest'), '--once', '--package', extension];
+  if (
+    !flags.some((flag) => flag === '--release' || flag.startsWith('--release='))
+  ) {
+    const release = fs.readFileSync(path.join(app, '.meteor/release'), 'utf8');
+    args.push('--release', release.trim().replace(/^METEOR@/, ''));
+  }
   const chrome = [
     env.PUPPETEER_EXECUTABLE_PATH,
     require('puppeteer').executablePath(),
@@ -30,8 +37,9 @@ if (testing) {
   ].find((p) => p && fs.existsSync(p));
   if (chrome) env.PUPPETEER_EXECUTABLE_PATH = chrome;
 }
-const child = spawn(command, [...args, ...process.argv.slice(3)], {
-  cwd: app,
+const child = spawn(command, [...args, ...flags], {
+  // Running a release matrix from inside a demo can replace its npm runtime.
+  cwd: testing ? packages : app,
   stdio: 'inherit',
   env,
 });

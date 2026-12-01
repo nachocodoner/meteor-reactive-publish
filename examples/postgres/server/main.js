@@ -1,4 +1,4 @@
-import { Meteor } from 'meteor/meteor';
+import { publishOpenTasks } from './shared/publish';
 import pg from 'pg';
 import {
   ExternalCollection,
@@ -30,12 +30,4 @@ export const Tasks = new ExternalCollection(
   })
 );
 
-// This example publishes public tasks. Private applications add trusted scope
-// (such as this.userId) to the selector and declare publishable columns above.
-Meteor.publish('tasks.open', function (limit = 3) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 10)
-    throw new Meteor.Error('invalid-limit');
-  this.autorun(() =>
-    Tasks.find({ done: false }, { sort: { priority: -1 }, limit })
-  );
-});
+publishOpenTasks(Tasks);

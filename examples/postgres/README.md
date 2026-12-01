@@ -1,6 +1,6 @@
 # Publish open tasks from PostgreSQL
 
-This local Meteor app uses the two packages from this checkout. PostgreSQL stores the tasks. A statement trigger wakes the server publication after commit. The browser renders the three highest-priority open tasks from a named Minimongo collection. [Adapter API, design and guarantees](../../extensions/external-sources/README.md)
+This local Meteor app uses the two packages from this checkout. PostgreSQL stores the tasks. A statement trigger wakes the server publication after commit. The browser renders the three highest-priority open tasks from a named Minimongo collection. The Firestore example uses the same publication and client. [Adapter API, design and guarantees](../../extensions/external-sources/README.md) · [Firestore example](../firestore/README.md)
 
 ## Run
 
@@ -56,14 +56,14 @@ npm --prefix examples/postgres run test:contract -- --release 3.3.2
 npm --prefix examples/postgres run test:contract -- --release 3.6
 ```
 
-These tests exercise listener sharing, replacement of dependencies, invalidation during a read, stopping while a read is pending, registration failure, and read-only sources. A browser Tinytest returns native Mongo and external cursors together in one autorun and changes its selector using subscription metadata. It checks removal of an obsolete field, an explicit null and cleanup of both collections. The core suites exercise the base package independently.
+These tests exercise listener sharing, replacement of dependencies, invalidation during a read, stopping while a read is pending, registration failure, and read-only sources. They also cover sources that deliver native query snapshots, including independent consumers, changed queries and terminal listener errors. A browser Tinytest returns native Mongo and external cursors together in one autorun and changes its selector using subscription metadata. It checks removal of an obsolete field, an explicit null and cleanup of both collections. The core suites exercise the base package independently.
 
 The local reference run used PostgreSQL 17.12, node-postgres 8.23.1 and headless Chrome. The compiled example's source hashes matched the companion package in this checkout.
 
 | Verification | Result |
 | --- | --- |
 | Base package client and server suite | 182 passed on Meteor 3.3.2 and 182 on 3.6 |
-| Companion package contract and mixed Mongo/external publication | 6 passed on each release |
+| Companion package contract and mixed Mongo/external publication | 9 passed on each release |
 | PostgreSQL automatic setup, migration-managed channel, CRUD, rollback and resnapshot | Passed against PostgreSQL 17.12 |
 | SQL writes from a separate process through DDP to browser Minimongo | Passed on Meteor 3.6 |
 | Server-side CRUD via the Meteor shell | Returned the updated task and removed its test row |

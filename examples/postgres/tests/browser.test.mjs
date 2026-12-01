@@ -1,21 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { launchBrowser, expectWindow } from '../../tasks/browser.mjs';
 import test from 'node:test';
 import pg from 'pg';
-
-// The repository's package-test harness already installs Puppeteer.
-const require = createRequire(
-  new URL('../../../package.json', import.meta.url)
-);
-const puppeteer = require('puppeteer');
-const executablePath = [
-  process.env.PUPPETEER_EXECUTABLE_PATH,
-  puppeteer.executablePath(),
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-].find((p) => p && existsSync(p));
 
 test('external SQL reaches browser Minimongo, maintains the window and releases overlapping subscriptions', async () => {
   const url = process.env.APP_URL || 'http://127.0.0.1:3000';
@@ -24,10 +11,7 @@ test('external SQL reaches browser Minimongo, maintains the window and releases 
       process.env.DATABASE_URL ||
       'postgresql://demo:local-demo@127.0.0.1:55432/demo',
   });
-  const browser = await puppeteer.launch({
-    executablePath,
-    args: ['--no-sandbox'],
-  });
+  const browser = await launchBrowser();
   const prefix = randomUUID();
   const ids = ['a', 'b', 'c', 'd'].map((suffix) => prefix + suffix);
   try {
@@ -39,18 +23,7 @@ test('external SQL reaches browser Minimongo, maintains the window and releases 
         document.getElementById('status')?.textContent ===
         'Top three by priority'
     );
-    const view = (expected) =>
-      page.waitForFunction(
-        (ids, prefix) =>
-          JSON.stringify(
-            [...document.querySelectorAll('#tasks li')]
-              .map((li) => li.dataset.id)
-              .filter((id) => id.startsWith(prefix))
-          ) === JSON.stringify(ids),
-        { timeout: 10000 },
-        expected,
-        prefix
-      );
+    const view = (expected) => expectWindow(page, prefix, expected);
     for (const [index, id] of ids.entries()) {
       await client.query(
         'INSERT INTO public.tasks(id, title, priority) VALUES ($1,$2,$3)',
