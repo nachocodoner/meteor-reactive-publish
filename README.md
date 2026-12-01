@@ -23,8 +23,8 @@
   - [Nest an autorun inside a lookup](#nest-an-autorun-inside-a-lookup)
   - [Publish derived data](#reactive-derived-data-publish)
   - [Remote Collections](#remote-collections)
+    - [Write a task adapter](#write-a-task-adapter)
     - [Publish open tasks from PostgreSQL](#publish-open-tasks-from-postgresql)
-    - [Connect another source](#connect-another-source)
 - [Choosing an autorun option](#choosing-an-autorun-option)
   - [Recount when documents enter or leave a query](#recount-when-documents-enter-or-leave-a-query)
   - [Return a live cursor without repeating the lookup](#return-a-live-cursor-without-repeating-the-lookup)
@@ -42,13 +42,18 @@ From your Meteor application, install the current stable release.
 meteor add nachocodoner:reactive-publish
 ```
 
-This branch prepares `2.0.0-beta.0` for publication after the stable 1.2.0 release. To try it from this checkout now, run one of the local examples. Once the beta is published, select its exact version.
+<details>
+<summary>Try the upcoming v2 beta in your own app</summary>
+
+The bundled examples use this checkout automatically. For your own Meteor app, link the local package and add `shell-server` to try the task example.
 
 ```sh
-meteor add nachocodoner:reactive-publish@=2.0.0-beta.0
+mkdir -p packages
+ln -s /absolute/path/to/meteor-reactive-publish packages/reactive-publish
+meteor add nachocodoner:reactive-publish shell-server
 ```
 
-The local PostgreSQL example uses this checkout automatically. It includes a database, two seed tasks and a browser view. [Run the example](./examples/postgres/README.md#run)
+</details>
 
 ## Usage
 
@@ -336,13 +341,62 @@ export default function AuthorStats() {
 
 > In development for `nachocodoner:reactive-publish@2.0.0-beta.0`
 
-One of the conveniences of a Meteor live query is that a task can disappear from an open list as soon as someone completes it. Remote Collections bring that experience to data stored outside MongoDB. On the server, an adapter reads the documents and tells Reactive Publish when the result may have changed, or delivers the new result itself. Return its cursor from a publication autorun and the package keeps the subscriber's documents up to date. The UI can keep using Minimongo.
+With Remote Collections, you can publish live query results from a SQL table or a REST API. A server-side adapter supplies the rows and tells Reactive Publish when they change. Return its cursor from a publication autorun and the client sees the updates in Minimongo.
+
+#### Write a task adapter
+
+Start with one public task in memory. In a Meteor app with the beta linked, put this adapter in `server/main.js`.
+
+```javascript
+import { EventEmitter } from 'node:events';
+import { Meteor } from 'meteor/meteor';
+import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
+
+const changes = new EventEmitter();
+let openTasks = [{ _id: 'first', title: 'Review the draft', priority: 1 }];
+
+const Tasks = new ExternalCollection('external_tasks', {
+  read: () => openTasks,
+  watch(invalidate) {
+    changes.on('change', invalidate);
+    return { ready: Promise.resolve(), stop: () => changes.off('change', invalidate) };
+  },
+});
+
+export function setOpenTasks(rows) {
+  openTasks = rows;
+  changes.emit('change');
+}
+
+Meteor.publishReactive('tasks.open', () => Tasks.find());
+```
+
+In `client/main.js`, subscribe and read the named collection.
+
+```javascript
+import { Meteor } from 'meteor/meteor';
+import { Mongo } from 'meteor/mongo';
+import { Tracker } from 'meteor/tracker';
+
+const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
+const sub = Meteor.subscribe('tasks.open');
+Tracker.autorun(() => {
+  if (!sub.ready()) return;
+  console.table(Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch());
+});
+```
+
+Start the app with `meteor` and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list.
+
+```javascript
+require('/server/main.js').setOpenTasks([]);
+```
+
+The change wakes the publication autorun, `read` returns an empty list and the task disappears. A webhook can trigger the same refresh while `read` fetches rows from a REST API. [See the Gitea webhook](./examples/gitea/README.md#how-it-works)
 
 #### Publish open tasks from PostgreSQL
 
-Suppose a public task list lives in a PostgreSQL table. The server defines an `ExternalCollection`, the constructor for a Remote Collection in v2. Give the adapter a query pool, a connection factory for notifications and the columns readers may see. In an existing app, install `pg` with `meteor npm install pg` and set `DATABASE_URL` on the server. The local example includes the schema and these settings. [PostgreSQL setup](./examples/postgres/README.md#run)
-
-Server (`server/main.js`, fixed three-task window):
+To use PostgreSQL with the same client, install `pg` with `meteor npm install pg`, set `DATABASE_URL` on the server and use this server module.
 
 ```javascript
 import pg from 'pg';
@@ -357,41 +411,12 @@ const Tasks = new ExternalCollection('external_tasks', postgresSource({
   pool, createClient: () => new pg.Client(config),
 }));
 
-Meteor.publish('tasks.open', function () {
-  this.autorun(() => Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 }));
-});
+Meteor.publishReactive('tasks.open', () =>
+  Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 })
+);
 ```
 
-The SQL query selects the three tasks. On the client, use the same published collection name, `external_tasks`, and sort its documents in the order you want to display them.
-
-Client (`client/main.js`):
-
-```javascript
-import { Meteor } from 'meteor/meteor';
-import { Mongo } from 'meteor/mongo';
-import { Tracker } from 'meteor/tracker';
-
-const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
-const sub = Meteor.subscribe('tasks.open');
-Tracker.autorun(() => {
-  if (sub.ready()) {
-    const rows = Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch();
-    console.log(rows.map(task => task.title));
-  }
-});
-```
-
-On the seeded database the console shows “Inspect the publication” and “Edit a row with psql”. With the page open, run `UPDATE public.tasks SET done = true WHERE id = 'first';` in a separate SQL session and commit. The first title disappears.
-
-On first reactive use the adapter installs a table trigger and starts listening before it reads. When PostgreSQL signals a commit, Reactive Publish reruns the dependent autorun, reads the current window and withdraws rows that left it. DDP sends the changes to the named client collection. [Try a direct SQL write](./examples/postgres/README.md#run) · [Trigger permissions and migration-managed setup](./extensions/external-sources/README.md#postgresql-notification-setup)
-
-#### Connect another source
-
-- **Firestore** supplies the complete query result through `onSnapshot`. The same publication and client work when another process writes to the emulator. [Try a Firestore update](./examples/firestore/README.md#make-a-change-outside-meteor)
-- **REST with webhooks** works when the service can signal a change. The Gitea example receives a signed issue webhook, reads the current open issues over HTTP and updates subscribed browsers. [Try a Gitea issue update](./examples/gitea/README.md#run)
-- **Your own adapter** supplies `read` and either `watch` for change signals or `observe` for complete query snapshots. Writes are optional. Start with a read-only task feed and follow its first read, update and unsubscribe. [Write a read-only adapter](./extensions/external-sources/README.md#write-a-read-only-adapter)
-
-The server cursor supports `find(...).fetchAsync()` for reads inside an autorun, including values you want to send with `setData`. Filters and write operations depend on the adapter. Authorize private queries on the server. Identical authorized queries can opt into shared reads with `cursor.share(scope)`. [Source contract](./extensions/external-sources/README.md#source-contract-and-guarantees) · [Query sharing](./extensions/external-sources/README.md#sharing-an-authorized-query)
+The first subscriber starts the table listener. Mark a task done in SQL and its commit refreshes the open list. [Run the PostgreSQL example](./examples/postgres/README.md) · [More adapter examples](./extensions/external-sources/README.md)
 
 ## Choosing an autorun option
 
