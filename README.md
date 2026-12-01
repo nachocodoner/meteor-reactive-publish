@@ -6,6 +6,8 @@
 
 - 📊 Publish derived data without restarting subscriptions
 
+- 🌐 Publish live PostgreSQL and Firestore queries with Remote Collections in the v2 beta
+
 - ⚙️ Supports `autorun` in publication functions for **realtime updates**
 
 - 🧵 Use `AsyncTracker` and `ReactiveVarAsync` with async code on the client and server
@@ -20,6 +22,9 @@
   - [Two autoruns in one publication](#two-autoruns-in-one-publication)
   - [Nest an autorun inside a lookup](#nest-an-autorun-inside-a-lookup)
   - [Publish derived data](#reactive-derived-data-publish)
+  - [Remote Collections](#remote-collections)
+    - [Publish open tasks from PostgreSQL](#publish-open-tasks-from-postgresql)
+    - [Write a task adapter](#write-a-task-adapter)
 - [Choosing an autorun option](#choosing-an-autorun-option)
   - [Recount when documents enter or leave a query](#recount-when-documents-enter-or-leave-a-query)
   - [Return a live cursor without repeating the lookup](#return-a-live-cursor-without-repeating-the-lookup)
@@ -37,11 +42,18 @@ From your Meteor application, install the current stable release.
 meteor add nachocodoner:reactive-publish
 ```
 
-To try the beta, install it explicitly.
+<details>
+<summary>Try the upcoming v2 beta in your own app</summary>
+
+The bundled examples use this checkout automatically. For your own Meteor app, link the local package and add `shell-server` to try the task example.
 
 ```sh
-meteor add nachocodoner:reactive-publish@=1.2.0-beta.3
+mkdir -p packages
+ln -s /absolute/path/to/meteor-reactive-publish packages/reactive-publish
+meteor add nachocodoner:reactive-publish shell-server
 ```
+
+</details>
 
 ## Usage
 
@@ -221,38 +233,35 @@ sub.setData('limit', 20);
 
 #### External reactive source
 
-This example simulates an external service changing a user's subscription tier every five seconds.
+This example simulates an external service changing a user's subscription tier every five seconds. A single value fits `setData`. For a list whose documents the client needs to query, see [Remote Collections](#remote-collections).
 
 Server:
 ```javascript
 import { Meteor } from 'meteor/meteor';
 
-Meteor.publish('user.subscriptionTier', function (userId) {
-  const pub = this;
+Meteor.publish('demo.subscriptionTier', async function () {
   let tier = 'free';
+  await this.setData('tier', tier);
 
-  // Simulate external updates (It could be an API, database, or service)
   const handle = setInterval(async () => {
     tier = (tier === 'free') ? 'pro' : 'free';
-    await pub.setData('tier', tier);
+    await this.setData('tier', tier);
   }, 5000);
 
-  pub.onStop(() => clearInterval(handle));
+  this.onStop(() => clearInterval(handle));
+  this.ready();
 });
 ```
 
-Client (React + useTracker):
+Client (Tracker):
 ```javascript
-import React from 'react';
 import { Meteor } from 'meteor/meteor';
-import { useTracker } from 'meteor/react-meteor-data';
+import { Tracker } from 'meteor/tracker';
 
-export default function SubscriptionInfo({ userId }) {
-  const sub = Meteor.subscribe('user.subscriptionTier', userId);
-  const tier = useTracker(() => sub.data('tier'));
-
-  return <p>Subscription tier: {tier || 'loading...'}</p>;
-}
+const sub = Meteor.subscribe('demo.subscriptionTier');
+Tracker.autorun(async () => {
+  if (sub.ready()) console.log(await sub.data('tier'));
+});
 ```
 
 #### Derived stats via aggregation
@@ -296,15 +305,25 @@ Meteor.publish('stats.authorActivity', function () {
 });
 ```
 
-Client (React + useTracker):
+Client (React):
 ```javascript
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Meteor } from 'meteor/meteor';
-import { useTracker } from 'meteor/react-meteor-data';
+import { Tracker } from 'meteor/tracker';
 
 export default function AuthorStats() {
-  const sub = Meteor.subscribe('stats.authorActivity');
-  const stats = useTracker(() => sub.data('authorStats') || []);
+  const [stats, setStats] = useState([]);
+  useEffect(() => {
+    const sub = Meteor.subscribe('stats.authorActivity');
+    const view = Tracker.autorun(async (computation) => {
+      if (!sub.ready()) return;
+      let current = true;
+      computation.onInvalidate(() => { current = false; });
+      const rows = await sub.data('authorStats');
+      if (current) setStats(rows || []);
+    });
+    return () => { view.stop(); sub.stop(); };
+  }, []);
 
   return (
     <ul>
@@ -317,6 +336,93 @@ export default function AuthorStats() {
   );
 }
 ```
+
+### Remote Collections
+
+> In development for `nachocodoner:reactive-publish@2.0.0-beta.0`
+
+Remote Collections bring Meteor's live query experience beyond MongoDB. The v2 beta includes adapters for PostgreSQL and Firestore. Your data stays in its own database, and your Meteor UI can subscribe and read the results from Minimongo as usual.
+
+#### Publish open tasks from PostgreSQL
+
+Use the built-in `postgresSource` adapter for a `tasks` table with a text primary key named `id`. Install the driver with `meteor npm install pg` and set `DATABASE_URL` on the server.
+
+```javascript
+import pg from 'pg';
+import { Meteor } from 'meteor/meteor';
+import { ExternalCollection, postgresSource } from 'meteor/nachocodoner:reactive-publish/external';
+
+const config = { connectionString: process.env.DATABASE_URL };
+const pool = new pg.Pool(config);
+pool.on('error', (error) => console.error(error.message));
+const Tasks = new ExternalCollection('external_tasks', postgresSource({
+  table: 'tasks', columns: ['title', 'done', 'priority'],
+  pool, createClient: () => new pg.Client(config),
+}));
+
+Meteor.publishReactive('tasks.open', () =>
+  Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 })
+);
+```
+
+The adapter sets up the table trigger when the first client subscribes. With the demo open, mark a task done in `psql`.
+
+```sql
+UPDATE public.tasks SET done = true WHERE id = 'first';
+```
+
+When the change commits, the publication reads the top three open tasks again. “Inspect the publication” disappears from the browser even though the edit came from outside Meteor. [Run the PostgreSQL example](./examples/postgres/README.md)
+
+#### Write a task adapter
+
+For another data source, supply a read function and a way to hear about changes. Try it with one public task in memory. In a Meteor app with the beta linked, put this in `server/main.js`.
+
+```javascript
+import { EventEmitter } from 'node:events';
+import { Meteor } from 'meteor/meteor';
+import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
+
+const changes = new EventEmitter();
+let openTasks = [{ _id: 'first', title: 'Review the draft', priority: 1 }];
+
+const Tasks = new ExternalCollection('external_tasks', {
+  read: () => openTasks,
+  watch(invalidate) {
+    changes.on('change', invalidate);
+    return { ready: Promise.resolve(), stop: () => changes.off('change', invalidate) };
+  },
+});
+
+export function setOpenTasks(rows) {
+  openTasks = rows;
+  changes.emit('change');
+}
+
+Meteor.publishReactive('tasks.open', () => Tasks.find());
+```
+
+In `client/main.js`, subscribe and read the named collection.
+
+```javascript
+import { Meteor } from 'meteor/meteor';
+import { Mongo } from 'meteor/mongo';
+import { Tracker } from 'meteor/tracker';
+
+const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
+const sub = Meteor.subscribe('tasks.open');
+Tracker.autorun(() => {
+  if (!sub.ready()) return;
+  console.table(Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch());
+});
+```
+
+Start the app with `meteor` and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list.
+
+```javascript
+require('/server/main.js').setOpenTasks([]);
+```
+
+The change wakes the publication autorun, `read` returns an empty list and the task disappears. A webhook can trigger the same refresh while `read` fetches rows from a REST API. [See the Gitea webhook](./examples/gitea/README.md#how-it-works) · [Adapter guide](./extensions/external-sources/README.md)
 
 ## Choosing an autorun option
 

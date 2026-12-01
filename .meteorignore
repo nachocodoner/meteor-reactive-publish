@@ -18,3 +18,11 @@ node_modules/
 /dist/
 *.cpuprofile
 *.heapsnapshot
+
+# These modules are registered explicitly for the server in package.js.
+/external.js
+/lib/ExternalSources/
+
+# Compatibility package and standalone demonstration apps.
+/extensions/
+/examples/

@@ -4,6 +4,15 @@ All changes to `nachocodoner:reactive-publish` are documented here.
 
 ---
 
+## [2.0.0-beta.0] (unreleased)
+
+- Add Remote Collections for publishing live queries from PostgreSQL, Firestore and services with webhooks. The server returns an `ExternalCollection` cursor from a publication autorun, and clients query the published documents in Minimongo. [Publish open tasks from PostgreSQL](./README.md#publish-open-tasks-from-postgresql)
+- Add `cursor.share(scope)` for identical authorized queries on one collection instance. Concurrent subscribers can reuse one read or native listener. Signal-based shared queries coalesce refreshes and limit concurrent reads. The default keeps each subscriber's query isolated.
+- Discard failures from retired external cursors so a late rejection cannot stop a replacement publication. Active failures still reach the subscriber.
+- Generate indexable predicates for PostgreSQL equality and use `IS NULL` for null values. The Gitea example propagates accepted webhook changes to subscribers across Meteor instances. [Adapter examples](./extensions/external-sources/README.md)
+
+---
+
 ## [1.2.0-beta.3]
 
 - Serialize subscription metadata initialization, writes and cleanup when login or logout recreates a publication under the same subscription ID. Concurrent `setData` calls could previously fail with a duplicate metadata ID, including on stable 1.1.1.

@@ -8,6 +8,7 @@ import {
   ReactiveVarAsync,
   type PublicationAutorunOptions,
 } from 'meteor/nachocodoner:reactive-publish';
+import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
 
 const Posts = new Mongo.Collection<{ _id: string; title: string }>('posts');
 const pageSize = new ReactiveVarAsync(10);
@@ -72,3 +73,16 @@ const incompatibleOptions = {
 AsyncTracker.autorun(() => {}, incompatibleOptions);
 // @ts-expect-error A standalone autorun does not publish a returned cursor.
 AsyncTracker.autorun(() => {}, { returnedCursorStrategy: 'incremental' });
+
+const ExternalPosts = new ExternalCollection('public_posts', {
+  read: () => [{ _id: 'p', score: 1 }],
+  watch: () => ({ ready: Promise.resolve(), stop() {} }),
+});
+Meteor.publish('external.publicPosts', function () {
+  this.autorun(() => ExternalPosts.find().share('public'));
+});
+ExternalPosts.find()
+  .fetchAsync()
+  .then((rows) => rows[0].score.toFixed());
+// @ts-expect-error Sharing requires an explicit string scope.
+ExternalPosts.find().share();

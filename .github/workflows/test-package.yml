@@ -15,6 +15,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  postgres:
+    name: PostgreSQL adapter
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: demo
+          POSTGRES_PASSWORD: local-demo
+          POSTGRES_DB: demo
+        ports: ['55432:5432']
+        options: --health-cmd "pg_isready -U demo -d demo" --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: examples/postgres/package-lock.json
+      - run: npm ci --prefix examples/postgres
+      - run: npm --prefix examples/postgres test
+
   harness:
     name: Benchmark harness tests
     runs-on: ubuntu-22.04
@@ -102,6 +125,7 @@ jobs:
         run: |
           meteor npm ci
           meteor npm run test:ci -- --release "$METEOR_RELEASE"
+          npm --prefix examples/postgres run test:contract -- --release "$METEOR_RELEASE"
 
       - name: Check native package types in a consumer app
         if: matrix.meteor == '3.6'

@@ -1,6 +1,6 @@
 Package.describe({
   name: 'nachocodoner:reactive-publish',
-  version: '1.2.0-beta.3',
+  version: '2.0.0-beta.0',
   summary: 'Reactive publish for Meteor with async support',
   git: 'https://github.com/nachocodoner/meteor-reactive-publish',
   documentation: 'README.md',
@@ -22,7 +22,12 @@ Package.onUse(function (api) {
     api.types('index.native.d.ts');
     // Apps using zodern can read these files from the same published isopack.
     api.addAssets(
-      ['index.d.ts', 'reactive-publish.d.ts', 'package-types.json'],
+      [
+        'index.d.ts',
+        'reactive-publish.d.ts',
+        'external.d.ts',
+        'package-types.json',
+      ],
       'server'
     );
   } else {
@@ -59,6 +64,17 @@ Package.onUse(function (api) {
 
   // Add the main module for the server
   api.mainModule('main.js', ['client', 'server']);
+  api.addFiles(
+    [
+      'external.js',
+      'lib/ExternalSources/ExternalCollection.js',
+      'lib/ExternalSources/SharedReads.js',
+      'lib/ExternalSources/firestore.js',
+      'lib/ExternalSources/postgres.js',
+    ],
+    'server',
+    { lazy: true }
+  );
 });
 
 Package.onTest(function (api) {

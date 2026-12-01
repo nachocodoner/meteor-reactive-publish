@@ -40,13 +40,15 @@ async function files(root, relative = '') {
 }
 
 export async function sourceInfo(source) {
-  const declarations = (await fs.readdir(source)).filter(
-    (name) => name.endsWith('.d.ts') || name === 'package-types.json'
+  const packageFiles = (await fs.readdir(source)).filter(
+    (name) =>
+      name.endsWith('.d.ts') ||
+      ['external.js', '.meteorignore', 'package-types.json'].includes(name)
   );
   const names = [
     'package.js',
     'main.js',
-    ...declarations,
+    ...packageFiles,
     ...(await files(path.join(source, 'lib'))).map((name) => `lib/${name}`),
   ];
   const digest = createHash('sha256');
