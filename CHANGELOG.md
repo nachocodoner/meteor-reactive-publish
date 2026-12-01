@@ -4,6 +4,61 @@ All changes to `nachocodoner:reactive-publish` are documented here.
 
 ---
 
+## [1.2.0-beta.3]
+
+- Serialize subscription metadata initialization, writes and cleanup when login or logout recreates a publication under the same subscription ID. Concurrent `setData` calls could previously fail with a duplicate metadata ID, including on stable 1.1.1.
+- Keep retired publication callbacks from reading or changing replacement metadata, and prevent old cleanup from removing the replacement's data. Metadata remains lazy and belongs to the publication; stopping a child autorun retains its metadata keys.
+- Retry metadata initialization on a later access after an insertion fails, without hiding the original failure or claiming ownership of a missing row.
+- Acknowledge client `setData` writes only after the server accepts them, including for active publications registered before the wrapper. Reject unavailable subscriptions with `subscription-data-unavailable`; interrupted writes are not automatically replayed into a replacement session.
+
+---
+
+## [1.2.0-beta.2]
+
+- Fix a cold returned cursor hanging before `ready` with `cursorDependencies: 'onRead'` and Redis Oplog. The driver's initial fetch no longer counts as a read by the publication, including when the app initializes the driver itself. Edits still reach the subscriber without rerunning a returned-only cursor.
+- Preserve ownership of a directly published parent cursor when a nested computation reads the same query: the driver's internal callbacks no longer inherit another computation's publication context.
+- Let a publication react to a cursor change without making the observe driver's delivery queue wait for that rerun. A publication can now observe a previously removed row again even if the driver serializes delivery and observer registration on the same queue.
+
+---
+
+## [1.2.0-beta.1]
+
+- Fix a regression in beta.0's returned-cursor observer reuse. A custom `_publishCursor` that sent a row to two collection names could lose its second copy immediately after readiness, even in a single autorun with default options. Reused observers now retain the collection names and document IDs actually published; replacing a cursor still releases its obsolete rows.
+
+---
+
+## [1.2.0-beta.0] Reactive Publication Performance
+
+Existing publications reuse observers and release unused resources sooner with the default settings. The beta also adds nested publication autoruns, three options for tuning individual autoruns, and native TypeScript declarations.
+
+### Publication lifecycle
+
+Subscriptions become ready after their initial asynchronous autoruns finish. Each subscriber keeps its own set of documents as cursors change. When multiple autoruns publish a document to the same subscriber, it stays on the client until the last autorun stops publishing it.
+
+Unchanged queries reuse their cursor observers. Replaced cursors release their observers and cleanup callbacks, and autoruns discard stale dependencies on rerun. Application callbacks registered with `this.onStop` still run when the subscription stops. Callbacks registered inside a private `_publishCursor` hook run when that cursor retires. The package creates subscription metadata on demand when a publication uses the data API.
+
+### Nested publication autoruns
+
+A nested autorun can rerun when its own inputs change without repeating its parent's lookup. Each tracks its dependencies across `await`. When the parent reruns, it stops the previous child. If this happens during startup, readiness waits for the replacement child. [Nested publication example](./README.md#nest-an-autorun-inside-a-lookup)
+
+### Per-autorun options
+
+Pass options to `this.autorun(fn, options)` or `Meteor.publishReactive(name, fn, options)`. Each autorun can choose its own settings.
+
+- Use `countDependencies: 'membership'` for counters such as the number of open tickets. It enables read tracking and skips recounts for eligible queries when field edits leave the matching IDs unchanged. The default `'documents'` tracks document changes.
+- Use `cursorDependencies: 'onRead'` for a join that reads parent documents and returns a live child cursor. Child edits reach the client through the cursor. The default `'onFind'` also tracks cursor creation.
+- Use `returnedCursorStrategy: 'incremental'` for a long-lived publication over a changing list of IDs. Eligible queries reuse observers for IDs that remain selected. The default is `'standard'`. [Examples and measured tradeoffs](./PUBLICATION-OPTIONS.md)
+
+### TypeScript
+
+Meteor 3.6 apps can load this package's declarations with `meteor types`. This includes autocomplete for all three autorun options and types for the data a client reads from its subscription. Earlier Meteor 3 apps can continue using `zodern:types`. [TypeScript setup](./README.md#typescript-support)
+
+### Performance with default settings
+
+In five paired runs on Meteor 3.6, four subscribers watched the two highest-scoring posts as scores changed. Compared with 1.1.1, a beta build used **29.7% less Meteor process CPU per write** and reduced **p95 update latency by 27.3%**, with identical DDP traffic. After 120 measured writes, the subscriptions retained 17 cleanup callbacks, down from 977. [Workload, results and reproduction steps](./bench/PUBLICATION-MEASUREMENTS.md#what-an-upgrade-gives-you-by-default)
+
+---
+
 ## [1.1.1]
 
 ### Fixes
