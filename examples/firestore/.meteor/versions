@@ -38,8 +38,7 @@ mongo@2.6.1
 mongo-decimal@0.2.0
 mongo-dev-server@1.1.1
 mongo-id@1.0.10
-nachocodoner:reactive-publish@1.2.0-beta.3
-nachocodoner:reactive-publish-external@0.1.0
+nachocodoner:reactive-publish@2.0.0-beta.0
 npm-mongo@6.18.1
 ordered-dict@1.2.1
 promise@1.0.1

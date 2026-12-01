@@ -3,7 +3,7 @@ import pg from 'pg';
 import {
   ExternalCollection,
   postgresSource,
-} from 'meteor/nachocodoner:reactive-publish-external';
+} from 'meteor/nachocodoner:reactive-publish/external';
 
 const config = {
   connectionString:

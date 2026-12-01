@@ -1,32 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { stagePackage } from './stage-package.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
 const staging = mkdtempSync(path.join(tmpdir(), 'reactive-publish-release-'));
 
-// Meteor can include the repository's package.json despite .meteorignore.
-const packageFiles = [
-  '.meteorignore',
-  '.versions',
-  'README.md',
-  'package.js',
-  'main.js',
-  'lib',
-  'index.d.ts',
-  'index.native.d.ts',
-  'reactive-publish.d.ts',
-  'package-types.json',
-];
-
 try {
-  for (const file of packageFiles) {
-    cpSync(path.join(root, file), path.join(staging, file), {
-      recursive: true,
-    });
-  }
+  stagePackage(staging);
 
   const { status, error } = spawnSync(
     'meteor',

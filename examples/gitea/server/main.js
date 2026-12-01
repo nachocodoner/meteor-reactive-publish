@@ -1,11 +1,10 @@
-import { EventEmitter } from 'node:events';
 import { Meteor } from 'meteor/meteor';
 import { WebApp } from 'meteor/webapp';
-import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish-external';
+import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
 import { issueWebhook } from './webhook.mjs';
+import { notifyIssueChange, watchIssueChanges } from './issueChanges';
 
 const repository = 'demo/tasks';
-const changes = new EventEmitter();
 WebApp.handlers.post(
   '/hooks/gitea',
   WebApp.express.raw({
@@ -14,7 +13,7 @@ WebApp.handlers.post(
     inflate: false,
   }),
   issueWebhook(repository, Meteor.settings.giteaWebhookSecret, () =>
-    changes.emit('issues')
+    notifyIssueChange(repository)
   )
 );
 
@@ -34,17 +33,11 @@ const Issues = new ExternalCollection('gitea_issues', {
       title,
     }));
   },
-  watch(invalidate) {
-    changes.on('issues', invalidate);
-    return {
-      ready: Promise.resolve(),
-      stop() {
-        changes.off('issues', invalidate);
-      },
-    };
-  },
+  watch: (invalidate) => watchIssueChanges(repository, invalidate),
 });
 
 Meteor.publish('gitea.openIssues', function () {
-  this.autorun(() => Issues.find({ state: 'open' }, { limit: 3 }));
+  this.autorun(() =>
+    Issues.find({ state: 'open' }, { limit: 3 }).share('public')
+  );
 });

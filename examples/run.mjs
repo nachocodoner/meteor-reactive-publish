@@ -14,12 +14,12 @@ const packages = fs.mkdtempSync(
 );
 process.on('exit', () => fs.rmSync(packages, { recursive: true, force: true }));
 fs.symlinkSync(root, path.join(packages, 'reactive-publish'), 'dir');
-fs.symlinkSync(extension, path.join(packages, 'external-sources'), 'dir');
 const env = { ...process.env, METEOR_PACKAGE_DIRS: packages };
 let command = 'meteor';
 let args = ['run'];
 const flags = process.argv.slice(3);
 if (testing) {
+  fs.symlinkSync(extension, path.join(packages, 'external-sources'), 'dir');
   const require = createRequire(path.join(root, 'package.json'));
   command = process.execPath;
   args = [require.resolve('@zodern/mtest'), '--once', '--package', extension];

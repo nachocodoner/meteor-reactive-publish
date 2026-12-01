@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { postgresSource } from '../../../extensions/external-sources/postgres.js';
+import { postgresSource } from '../../../lib/ExternalSources/postgres.js';
 
 const config = {
   connectionString:
@@ -212,5 +212,44 @@ test('automatic setup is concurrent, persistent and compatible with a migration-
     } finally {
       await Promise.all([admin.end(), pool.end()]);
     }
+  }
+});
+
+test('indexed primary-key read and mixed null filters on a populated table', async () => {
+  const client = new pg.Client(config);
+  await client.connect();
+  let plan;
+  try {
+    await client.query(
+      'CREATE TEMP TABLE lookup (id text PRIMARY KEY, label text)'
+    );
+    await client.query(
+      'INSERT INTO lookup SELECT i::text, NULL FROM generate_series(1,100000) i'
+    );
+    await client.query('ANALYZE lookup');
+    const source = postgresSource({
+      schema: 'pg_temp',
+      table: 'lookup',
+      columns: ['label'],
+      createClient: () => new pg.Client(config),
+      pool: {
+        async query(sql, params) {
+          const explained = await client.query(
+            'EXPLAIN (FORMAT JSON) ' + sql,
+            params
+          );
+          plan = explained.rows[0]['QUERY PLAN'][0].Plan;
+          return client.query(sql, params);
+        },
+      },
+    });
+    assert.deepEqual(
+      await source.read({ label: null, _id: '70000' }, { limit: 1 }),
+      [{ _id: '70000', label: null }]
+    );
+    assert.match(JSON.stringify(plan), /"Index Cond":.*id/);
+    await assert.rejects(source.read({ _id: null }), /primary key/);
+  } finally {
+    await client.end();
   }
 });

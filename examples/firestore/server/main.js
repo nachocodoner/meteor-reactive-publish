@@ -2,7 +2,7 @@ import { FieldPath } from '@google-cloud/firestore';
 import {
   ExternalCollection,
   firestoreSource,
-} from 'meteor/nachocodoner:reactive-publish-external';
+} from 'meteor/nachocodoner:reactive-publish/external';
 import { db } from './database.mjs';
 import { publishOpenTasks } from './shared/publish';
 

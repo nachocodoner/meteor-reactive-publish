@@ -38,11 +38,13 @@ From your Meteor application, install the current stable release.
 meteor add nachocodoner:reactive-publish
 ```
 
-To try the beta, install it explicitly.
+This branch prepares `2.0.0-beta.0` for publication after the stable 1.2.0 release. To try it from this checkout now, run one of the local examples. Once the beta is published, select its exact version.
 
 ```sh
-meteor add nachocodoner:reactive-publish@=1.2.0-beta.3
+meteor add nachocodoner:reactive-publish@=2.0.0-beta.0
 ```
+
+The beta adds an optional server import, `meteor/nachocodoner:reactive-publish/external`. It includes an external collection cursor, a PostgreSQL adapter and a Firestore adapter. Applications install the driver they use. The browser continues to consume ordinary named Minimongo collections. [External source guide and runnable examples](./extensions/external-sources/README.md)
 
 ## Usage
 

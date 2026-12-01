@@ -46,3 +46,48 @@ Tinytest.addAsync(
     await until(() => !mongo.findOne(scope) && !external.findOne(scope));
   }
 );
+
+const childRows = new Mongo.Collection('external_child_rows');
+Tinytest.addAsync(
+  'External sources - retired cursor failures preserve the replacement while active failures stop DDP',
+  async (test) => {
+    async function until(fn) {
+      const end = Date.now() + 10000;
+      while (!(await fn())) {
+        if (Date.now() > end)
+          throw new Error('Child failure publication did not settle');
+        await Meteor._sleepForMs(10);
+      }
+    }
+    for (const replace of [true, false]) {
+      const scope = Random.id();
+      let stopped;
+      const sub = Meteor.subscribe('externalChildFailure', scope, {
+        onStop(error) {
+          stopped = error;
+        },
+      });
+      try {
+        await until(() => Meteor.callAsync('externalChildReading', scope));
+        if (replace) {
+          await Meteor.callAsync('externalChildSwitch', scope);
+          await until(
+            () => sub.ready() && childRows.findOne(scope)?.value === 1
+          );
+        }
+        await Meteor.callAsync('externalChildFail', scope);
+        if (replace) {
+          await until(() => stopped || childRows.findOne(scope)?.value === 2);
+          test.isUndefined(stopped);
+          test.equal(childRows.findOne(scope)?.value, 2);
+          test.isTrue(sub.ready());
+        } else {
+          await until(() => stopped);
+          test.equal(stopped.error, 'external-read-failed');
+        }
+      } finally {
+        sub.stop();
+      }
+    }
+  }
+);

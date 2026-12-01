@@ -19,6 +19,10 @@ node_modules/
 *.cpuprofile
 *.heapsnapshot
 
-# Companion package and standalone demonstration app.
+# These modules are registered explicitly for the server in package.js.
+/external.js
+/lib/ExternalSources/
+
+# Compatibility package and standalone demonstration apps.
 /extensions/
 /examples/

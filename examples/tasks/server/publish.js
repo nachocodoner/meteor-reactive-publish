@@ -7,7 +7,9 @@ export function publishOpenTasks(Tasks) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 10)
       throw new Meteor.Error('invalid-limit');
     this.autorun(() =>
-      Tasks.find({ done: false }, { sort: { priority: -1 }, limit })
+      Tasks.find({ done: false }, { sort: { priority: -1 }, limit }).share(
+        'public'
+      )
     );
   });
 }

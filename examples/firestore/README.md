@@ -50,11 +50,11 @@ Both demos publish the same cursor from `this.autorun`.
 
 ```js
 this.autorun(() =>
-  Tasks.find({ done: false }, { sort: { priority: -1 }, limit })
+  Tasks.find({ done: false }, { sort: { priority: -1 }, limit }).share('public')
 );
 ```
 
-Firestore's native `onSnapshot()` delivers the initial result and subsequent query results. The facade uses each changed result to rerun the dependent autorun and reconcile the Minimongo collection through DDP. PostgreSQL uses a table notification followed by a fresh query. Firestore's adapter is read-only and the example exposes no client write methods. Server-side PostgreSQL CRUD remains available. [Source contract and guarantees](../../extensions/external-sources/README.md)
+Firestore's native `onSnapshot()` delivers the initial result and subsequent query results. Subscribers to the same public window share one native listener per Meteor process. A change to that window reruns the dependent autoruns and updates Minimongo through DDP. PostgreSQL uses a table notification followed by a fresh query. Firestore's adapter is read-only and the example exposes no client write methods. Server-side PostgreSQL CRUD remains available. [Source contract and guarantees](../../extensions/external-sources/README.md)
 
 ## Verify
 

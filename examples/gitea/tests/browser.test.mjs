@@ -30,7 +30,7 @@ test('real Gitea webhooks update an open Meteor subscription through Minimongo',
   try {
     const initial = await create(prefix + ' initial');
     const page = await browser.newPage();
-    await page.goto('http://127.0.0.1:3310');
+    await page.goto(process.env.APP_URL || 'http://127.0.0.1:3310');
     function expectIssue(number, title) {
       return page.waitForFunction(
         (id, text) => {

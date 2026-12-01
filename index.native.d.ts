@@ -1,3 +1,4 @@
+import './external';
 import type { SubscriptionDataMethods } from './reactive-publish';
 export * from './reactive-publish';
 

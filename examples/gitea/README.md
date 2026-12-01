@@ -37,11 +37,11 @@ The title appears in the browser. Closing the issue in Gitea removes it and make
 
 ## How it works
 
-1. The Meteor publication returns `Issues.find({ state: 'open' }, { limit: 3 })` inside `this.autorun`. The first active consumer attaches the change listener before its initial REST read. The GET is anonymous and scoped to the public demo repository. The source maps each issue to a stable string ID, issue number and title. [Publication and source](server/main.js)
-2. Gitea sends an HTTP POST after an issue changes. The receiver verifies the HMAC-SHA256 signature on the original request bytes, checks the event and repository, then signals the source. It can acknowledge delivery as soon as the invalidation is scheduled. [Receiver](server/webhook.mjs) · [Gitea webhook headers and signatures](https://docs.gitea.com/usage/repository/webhooks/)
-3. The dependent autorun re-reads the bounded REST result. Reactive Publish reconciles the documents over DDP and the browser renders its local Minimongo collection. A delayed or repeated event triggers a read of current state. The final subscriber releases the local listener. A later subscriber starts with a fresh GET. [Minimongo client](client/main.js) · [Gitea issue list implementation](https://github.com/go-gitea/gitea/blob/v28.4.0/routers/api/v1/repo/issue.go)
+1. The Meteor publication returns `Issues.find({ state: 'open' }, { limit: 3 }).share('public')` inside `this.autorun`. The first consumer observes a revision marker in Meteor's Mongo database before reading Gitea. The anonymous GET is scoped to the public demo repository and projects a stable string ID, issue number and title. [Publication and source](server/main.js)
+2. Gitea sends an HTTP POST after an issue changes. The receiver verifies the signature on the original request bytes and checks the event and repository. It increments that repository's revision and acknowledges the webhook when the database write succeeds. All Meteor processes using that database can observe the revision. Issue documents stay in Gitea. [Receiver](server/webhook.mjs) · [Revision observer](server/issueChanges.js) · [Gitea webhook signatures](https://docs.gitea.com/usage/repository/webhooks/)
+3. Each active Meteor instance refreshes the shared REST query. Reactive Publish sends changed documents over DDP and the browser renders its local Minimongo collection. A delayed or repeated event refreshes current state. The final subscriber releases the observer on its instance. A later subscriber starts with a fresh GET. [Minimongo client](client/main.js) · [Gitea issue list implementation](https://github.com/go-gitea/gitea/blob/v28.4.0/routers/api/v1/repo/issue.go)
 
-The example runs one Meteor server and has no polling timer. If a webhook is lost, the current subscription can stay stale until the next accepted event or a fresh subscription. For a service with lossy notifications, add a periodic refresh while consumers are active or resume a durable feed from a checkpoint. With multiple Meteor processes, distribute the verified signal to each process that owns active subscriptions. Keep the receiver's verification and the publication's read authorization separate when adapting this to private data.
+If a webhook never reaches the receiver, a current subscription can stay stale until the next accepted delivery or a fresh subscription. For a provider with lossy notifications, add a periodic refresh or resume a durable feed from a checkpoint. Private repositories also require server-side read authorization and a visibility scope that reflects the authorized query.
 
 ## Verify
 
@@ -53,3 +53,14 @@ npm --prefix examples/gitea test
 ```
 
 The browser test writes to Gitea's REST API in another process. It verifies initial delivery, a live insert and rename, closing and reopening, and backfill after deleting an issue. It removes its test issues. A separate test checks signature validation and routing by event and repository.
+
+To check delivery across two Meteor instances, leave the first app running on port 3310 and start a second from `examples/gitea` with the same Mongo database. The example's first app starts its development Mongo on port 3311.
+
+```sh
+MONGO_URL='mongodb://127.0.0.1:3311/meteor?directConnection=true' \
+MONGO_OPLOG_URL='mongodb://127.0.0.1:3311/local?directConnection=true' \
+METEOR_LOCAL_DIR="$PWD/.local/meteor-peer" \
+node ../run.mjs app --port 127.0.0.1:3313 --settings .local/settings.json
+```
+
+In another terminal, run `APP_URL=http://127.0.0.1:3313 npm --prefix examples/gitea test` from the repository root. Gitea still delivers webhooks to port 3310. The assertions read Minimongo through the second app on port 3313.

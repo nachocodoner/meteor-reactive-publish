@@ -1,7 +1,10 @@
 import { Mongo } from 'meteor/mongo';
 import { Meteor } from 'meteor/meteor';
 import { Tinytest } from 'meteor/tinytest';
-import { AsyncTracker } from 'meteor/nachocodoner:reactive-publish';
+import {
+  AsyncTracker,
+  ReactiveVarAsync,
+} from 'meteor/nachocodoner:reactive-publish';
 import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish-external';
 import assert from 'node:assert/strict';
 
@@ -391,5 +394,277 @@ Tinytest.addAsync(
         comp.stop();
       }
     }
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - one shared read per scope and refresh',
+  async () => {
+    const { collection, source, stats } = fixture('shared');
+    let revision = 0;
+    source.read = () => {
+      stats.reads++;
+      return [{ _id: 'row', revision }];
+    };
+    const views = Array.from({ length: 100 }, () => []);
+    const handles = views.map((view) =>
+      AsyncTracker.autorun(async () => {
+        const rows = await collection.find().share('public').fetchAsync();
+        view.push(rows[0].revision);
+        rows[0].revision = -1;
+      })
+    );
+    try {
+      await until(() => views.every((view) => view.length === 1));
+      assert.equal(stats.reads, 1);
+      assert.equal(stats.starts, 1);
+      stats.notify();
+      await until(() => stats.reads === 2);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(views.every((view) => view.length === 1));
+      revision++;
+      stats.notify();
+      await until(() => views.every((view) => view.at(-1) === 1));
+      assert.equal(stats.reads, 3);
+      assert.deepEqual(await collection.find().share('public').fetchAsync(), [
+        { _id: 'row', revision: 1 },
+      ]);
+      assert.equal(stats.reads, 4);
+    } finally {
+      handles.forEach((comp) => comp.stop());
+    }
+    assert.equal(stats.stops, 1);
+    assert.throws(() => collection.find().share(''), /scope/);
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - scoped listeners retire independently and preserve sort key order',
+  async () => {
+    const listeners = [];
+    const collection = new ExternalCollection('native', {
+      read() {
+        throw new Error('Unexpected one-shot read');
+      },
+      observe(selector, options, callbacks) {
+        const listener = { ...callbacks, stopped: false };
+        listeners.push(listener);
+        listener.next([{ _id: 'query-' + listeners.length }]);
+        return () => {
+          listener.stopped = true;
+        };
+      },
+    });
+    const aFirst = { a: 1, b: -1 },
+      bFirst = { b: -1, a: 1 };
+    let tenant = 'tenant-a';
+    const views = [[], [], [], []];
+    const subscribe = (i, scope, sort) =>
+      AsyncTracker.autorun(async () => {
+        const rows = await collection
+          .find({}, { sort })
+          .share(scope())
+          .fetchAsync();
+        views[i].push(rows[0]._id);
+      });
+    const handles = [
+      subscribe(0, () => tenant, aFirst),
+      subscribe(1, () => 'tenant-a', aFirst),
+      subscribe(2, () => 'tenant-b', aFirst),
+      subscribe(3, () => tenant, bFirst),
+    ];
+    try {
+      await until(() => views.every((view) => view.length));
+      assert.deepEqual(
+        views.map((view) => view[0]),
+        ['query-1', 'query-1', 'query-2', 'query-3']
+      );
+      tenant = 'tenant-b';
+      await handles[0].run();
+      assert.equal(views[0].at(-1), 'query-2');
+      handles[1].stop();
+      assert.equal(listeners[0].stopped, true);
+      listeners[0].next([{ _id: 'retired' }]);
+      listeners[1].next([{ _id: 'live' }]);
+      await until(
+        () => views[0].at(-1) === 'live' && views[2].at(-1) === 'live'
+      );
+      assert.deepEqual(views[3], ['query-3']);
+      assert.equal(listeners.length, 3);
+    } finally {
+      handles.forEach((comp) => comp.stop());
+    }
+    assert.ok(listeners.every((listener) => listener.stopped));
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - shared refreshes are bounded, coalesced and cancellable',
+  async () => {
+    const gate = deferred(),
+      reads = [],
+      views = {};
+    let notify,
+      running = 0,
+      peak = 0,
+      revision = 0;
+    const collection = new ExternalCollection(
+      'bounded',
+      {
+        async read({ group }) {
+          const value = revision;
+          reads.push(group);
+          peak = Math.max(peak, ++running);
+          if (group === 'slow' && value === 0) await gate.promise;
+          running--;
+          return [{ _id: group, value }];
+        },
+        watch(signal) {
+          notify = signal;
+          return { ready: Promise.resolve(), stop() {} };
+        },
+      },
+      { maxConcurrentReads: 2 }
+    );
+    const watch = (group) =>
+      AsyncTracker.autorun(async () => {
+        const rows = await collection.find({ group }).share(group).fetchAsync();
+        if (rows.length) views[group] = rows[0].value;
+      });
+    const handles = ['slow', 'fast', 'queued', 'cancelled'].map(watch);
+    try {
+      handles[3].stop();
+      await until(() => views.queued === 0);
+      assert.equal(views.slow, undefined);
+      revision++;
+      notify();
+      notify();
+      notify();
+      await until(() => views.fast === 1);
+      gate.resolve();
+      await until(() => views.slow === 1 && views.queued === 1);
+      assert.equal(reads.filter((group) => group === 'slow').length, 2);
+      assert.ok(!reads.includes('cancelled'));
+      assert.equal(peak, 2);
+    } finally {
+      gate.resolve();
+      handles.forEach((comp) => comp.stop());
+    }
+  }
+);
+
+// A returned cursor rejects inside DDP's cursor dispatch, after the publication
+// callback has returned. Exercise that path separately from a caught fetchAsync().
+const pendingChildren = new Map();
+Meteor.publish('externalChildFailure', function (scope) {
+  const parent = new ReactiveVarAsync(false);
+  const revision = new ReactiveVarAsync(1);
+  const state = { parent, revision };
+  pendingChildren.set(scope, state);
+  this.onStop(() => {
+    pendingChildren.delete(scope);
+  });
+  const rows = new ExternalCollection('external_child_rows', {
+    async read({ current, value }) {
+      if (current) return [{ _id: scope, value }];
+      return new Promise((resolve, reject) => {
+        state.fail = () => reject(new Meteor.Error('external-read-failed'));
+      });
+    },
+    watch() {
+      return { ready: Promise.resolve(), stop() {} };
+    },
+  });
+  this.autorun(() => {
+    const current = parent.get();
+    this.autorun(() => rows.find({ current, value: revision.get() }));
+  });
+  this.ready();
+});
+Meteor.methods({
+  externalChildReading(scope) {
+    return !!pendingChildren.get(scope)?.fail;
+  },
+  async externalChildSwitch(scope) {
+    await pendingChildren.get(scope).parent.set(true);
+  },
+  async externalChildFail(scope) {
+    const state = pendingChildren.get(scope);
+    state.fail();
+    if (state.parent.get()) await state.revision.set(2);
+  },
+});
+
+Tinytest.addAsync(
+  'External sources - stopping a shared consumer releases its pending first read',
+  async () => {
+    let next,
+      stops = 0;
+    const collection = new ExternalCollection('pending', {
+      read() {
+        return [];
+      },
+      observe(selector, options, callbacks) {
+        next = callbacks.next;
+        return () => {
+          stops++;
+        };
+      },
+    });
+    const result = [];
+    const subscribe = (id) =>
+      AsyncTracker.autorun(async () => {
+        result[id] = await collection.find().share('public').fetchAsync();
+      });
+    const first = subscribe(0),
+      second = subscribe(1);
+    try {
+      first.stop();
+      await until(() => !!result[0]);
+      assert.deepEqual(result[0], []);
+      assert.equal(result[1], undefined);
+      assert.equal(stops, 0);
+      next([{ _id: 'visible' }]);
+      await until(() => !!result[1]);
+      assert.deepEqual(result[1], [{ _id: 'visible' }]);
+    } finally {
+      first.stop();
+      second.stop();
+    }
+    assert.equal(stops, 1);
+  }
+);
+
+Tinytest.addAsync(
+  'External sources - an isolated cursor never borrows a shared native snapshot',
+  async () => {
+    let opens = 0,
+      stops = 0,
+      rows;
+    const collection = new ExternalCollection('mixed', {
+      read() {
+        return [];
+      },
+      observe(selector, options, { next }) {
+        next([{ _id: String(++opens) }]);
+        return () => {
+          stops++;
+        };
+      },
+    });
+    const comp = AsyncTracker.autorun(async () => {
+      const shared = await collection.find().share('public').fetchAsync();
+      const isolated = await collection.find().fetchAsync();
+      rows = [shared[0]._id, isolated[0]._id];
+    });
+    try {
+      await until(() => !!rows);
+      assert.deepEqual(rows, ['1', '2']);
+      await comp.run();
+      assert.equal(opens, 2);
+    } finally {
+      comp.stop();
+    }
+    assert.equal(stops, 2);
   }
 );

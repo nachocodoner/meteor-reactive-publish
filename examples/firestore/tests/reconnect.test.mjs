@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
 import test from 'node:test';
 import { Firestore } from '@google-cloud/firestore';
-import { firestoreSource } from '../../../extensions/external-sources/firestore.js';
+import { firestoreSource } from '../../../lib/ExternalSources/firestore.js';
 import { db } from '../server/database.mjs';
 
 test('Firestore resumes a query after a write during a lost connection', async () => {

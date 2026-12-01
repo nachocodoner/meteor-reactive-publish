@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
-import { firestoreSource } from '../../../extensions/external-sources/firestore.js';
+import { firestoreSource } from '../../../lib/ExternalSources/firestore.js';
 import { db } from '../server/database.mjs';
 
 test('Firestore delivers initial and live rows via one native listener and zero get calls', async () => {

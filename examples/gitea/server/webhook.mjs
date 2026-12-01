@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export function issueWebhook(repository, secret, changed) {
   if (!secret)
     throw new Error('Missing Gitea webhook secret. Run npm run setup.');
-  return (req, res) => {
+  return async (req, res) => {
     if (!Buffer.isBuffer(req.body)) return res.sendStatus(415);
     const signature = req.get('X-Gitea-Signature') || '';
     const digest = createHmac('sha256', secret).update(req.body).digest();
@@ -23,8 +23,9 @@ export function issueWebhook(repository, secret, changed) {
     if (
       req.get('X-Gitea-Event') === 'issues' &&
       payload?.repository?.full_name === repository
-    )
-      changed();
+    ) {
+      await changed();
+    }
     return res.sendStatus(204);
   };
 }
