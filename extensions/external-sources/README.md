@@ -1,26 +1,101 @@
-# Reactive publications from external sources
+# Remote Collections
 
-Reactive Publish v2 adds a server module for reading and returning external documents inside a publication autorun. PostgreSQL and Firestore publish the same task view. The Gitea example publishes open issues using Node's built-in `fetch` and signed webhooks. Install only the driver your server uses. To use the unreleased beta in an app, link this checkout as `packages/reactive-publish` and add `nachocodoner:reactive-publish`. Each example runner selects the local package automatically. The experimental companion package re-exports the same server API for existing checkouts. [PostgreSQL](../../examples/postgres/README.md) · [Firestore](../../examples/firestore/README.md) · [REST and webhooks with Gitea](../../examples/gitea/README.md)
+A Remote Collection publishes documents from a source your server can read and observe. The v2 beta exports the server-side `ExternalCollection` class and the adapters `postgresSource` and `firestoreSource` from `meteor/nachocodoner:reactive-publish/external`. Install the driver your application uses. Existing checkouts using the experimental companion package can import the same implementations through its re-exports.
 
-```js
-import pg from 'pg';
+- [Publish PostgreSQL tasks and consume them in Minimongo](../../README.md#publish-open-tasks-from-postgresql)
+- [Write a read-only adapter](#write-a-read-only-adapter) · [Source contract](#source-contract-and-guarantees) · [Share an authorized query](#sharing-an-authorized-query)
+- [PostgreSQL operations](#postgresql-operation-inventory) · [Firestore query subscriptions](#firestore-query-subscriptions) · [REST APIs and webhooks](#extending-to-an-api-or-webhook)
+- [Cost and evolution](#cost-and-evolution) · [Design decisions](#starting-point-and-design-decision) · [Beta API review](#beta-api-review)
+
+## Write a read-only adapter
+
+Suppose a service tells you “the task list changed” and lets you read the current list. Implement `read` to return the documents and `watch` to attach that signal. A local event emitter is enough to try the whole cycle. This example publishes one public task until you mark it complete in the server shell.
+
+Use a Meteor 3 app with separate server and client entry points. For this unreleased beta, link the checkout under the app's `packages/` directory and add the main package. Run these commands in the app directory, substituting the path to your checkout. The PostgreSQL, Firestore and Gitea example runners already select the local package for you.
+
+```sh
+mkdir -p packages
+ln -s /absolute/path/to/meteor-reactive-publish packages/reactive-publish
+meteor add nachocodoner:reactive-publish shell-server
+```
+
+Put this in `server/main.js` in the example app. The feed exposes a single list, so it accepts an empty selector and options. The emitter represents the upstream service. Exporting it here lets you check its listener count in development.
+
+```javascript
+import { EventEmitter } from 'node:events';
 import { Meteor } from 'meteor/meteor';
-import { ExternalCollection, postgresSource } from 'meteor/nachocodoner:reactive-publish/external';
+import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
 
-const config = { connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000, keepAlive: true };
-const pool = new pg.Pool(config);
-pool.on('error', (error) => console.error(error.message));
-const Tasks = new ExternalCollection('public_tasks', postgresSource({
-  pool, createClient: () => new pg.Client(config),
-  table: 'tasks', columns: ['title', 'done', 'priority'],
-}));
+export const changes = new EventEmitter();
+let done = false;
 
-Meteor.publish('tasks.open', function () {
-  this.autorun(() => Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 }).share('public'));
+export function setDone(value) {
+  done = value;
+  changes.emit('tasks');
+}
+
+const Tasks = new ExternalCollection('external_tasks', {
+  read(selector, options) {
+    if (Object.keys(selector).length || Object.keys(options).length) {
+      throw new Error('This feed supports only find()');
+    }
+    return done ? [] : [{ _id: 'first', title: 'Review the draft', priority: 1 }];
+  },
+  watch(invalidate) {
+    changes.on('tasks', invalidate);
+    return {
+      ready: Promise.resolve(),
+      stop() { changes.off('tasks', invalidate); },
+    };
+  },
+});
+
+Meteor.publishReactive('tasks.open', () => Tasks.find());
+```
+
+1. Use the client block from the PostgreSQL walkthrough as `client/main.js` and start the app with `meteor`. The two examples deliberately use the same publication and collection names. Run them in separate apps. Open one browser tab and look for `['Review the draft']` in its console. [Client code](../../README.md#publish-open-tasks-from-postgresql)
+2. From the app directory in another terminal, run `meteor shell`. Enter `const { setDone, changes } = require('/server/main.js')`. Once the browser subscription is ready, `changes.listenerCount('tasks')` returns `1`.
+3. Enter `setDone(true)`. The adapter signals after changing its state. Reactive Publish reruns the publication, reads an empty list and removes the task from Minimongo. The browser logs `[]`. Enter `setDone(false)` and the title reappears.
+4. Close the tab. Once Meteor stops the subscription, `changes.listenerCount('tasks')` returns `0`. The next subscriber attaches a listener and reads the current state.
+
+`Meteor.publishReactive` wraps its callback in one publication autorun. A second publication can read the same source to supply a badge. Add this to the server example above.
+
+```javascript
+Meteor.publishReactive('tasks.openCount', async function () {
+  const rows = await Tasks.find().fetchAsync();
+  await this.setData('openCount', rows.length);
+  this.ready();
 });
 ```
 
-On the client, declare `new Mongo.Collection('public_tasks', { defineMutationMethods: false })`, subscribe to `tasks.open`, and query that local collection. Supply a client-side sort when displaying an ordered result. For derived subscription metadata, a server autorun can instead read `await Tasks.find(filter).fetchAsync()` and pass a summary to `await this.setData('summary', value)`.
+A client subscribing to `tasks.openCount` reads the value with `await sub.data('openCount')`. Return a cursor when the client needs documents it can query, sort or observe individually. For a service that already supplies a single value, its callback can call `setData` directly. [Derived subscription data](../../README.md#reactive-derived-data-publish)
+
+## Source contract and guarantees
+
+Create `new ExternalCollection(name, source[, options])` on the server. The name is a nonempty string identifying the DDP collection and must match the client's named `Mongo.Collection`. Choose a separate name for each identity namespace. A source must implement `read` and at least one of the two change protocols below. The package exports the TypeScript type `ExternalSource<T>` from the same server module. [Declarations](../../external.d.ts) · [Cursor implementation](../../lib/ExternalSources/ExternalCollection.js)
+
+| Source method | What the adapter supplies | How Reactive Publish uses it |
+| --- | --- | --- |
+| `read(selector, options)` | An array of documents or a promise for the complete current query result, including order and limit. An empty result is `[]`. Validate the selector and options your source accepts. | `find()` defaults both arguments to `{}`. Outside a computation, `fetchAsync()` calls `read` once. Inside an autorun, a signal-based source is read after its listener is ready. |
+| `watch(invalidate)` | Attach a collection-wide signal. **Synchronously** return `{ ready: Promise, stop() }`. Resolve `ready` when listening is effective or reject on registration failure. After a committed change is readable, call `invalidate()`. | The first reactive consumer opens the listener before reading. The last releases it. By default a signal reruns each dependent computation, which reads its query again even if its rows turn out to be equal. |
+| `observe(selector, options, { next, error })` | Subscribe to **this query** and synchronously return its unsubscribe function. Call `next(rows)` with the full initial window (including an empty window), then with each new complete window. Report terminal failure with `error(cause)`. | When available, `observe` takes precedence for reactive reads. The initial result comes from `next`. A changed snapshot invalidates dependents, an EJSON-equal snapshot skips the rerun, and each reader gets a copy. `read` remains required for one-shot access. |
+| `insert(doc)`, `update(id, fields)`, `remove(id)` | Each operation is optional and may return a value or a promise. Omit all three for a read-only source. Arrange for successful commits, including external writes, to reach your change mechanism. | Server methods `insertAsync`, `updateAsync` and `removeAsync` forward the result or rejection. A missing update rejects with `Source does not support update`. Publication refreshes come through the source’s change protocol. Exposing a client mutation requires a separate Meteor method. |
+
+**Documents.** Return plain objects with EJSON-compatible values. Each row needs its own stable, nonempty string `_id`, unique within the result. Collection names, IDs and top-level field names reserve names on `Object.prototype`. Top-level field names must be nonempty and cannot start with `$` or contain `.`. A top-level `undefined` value is rejected. Omit a field to withdraw it from this publication, use `null` to publish an explicit null, and omit a row to withdraw that ID. Under Meteor's default merge strategy another subscription may still own the document or field.
+
+**Dependencies and readiness.** Constructing an external cursor opens no listener and registers no dependency, even with the Mongo-specific `cursorDependencies: 'onFind'` option. Returning the cursor from `this.autorun` or `Meteor.publishReactive`, or awaiting its `fetchAsync()` there, registers a dependency before the asynchronous result arrives. Return the cursor to publish documents and wait for initial delivery. Use `fetchAsync()` to consume the rows in your own calculation. Returning an external cursor directly from a plain `Meteor.publish` handler raises an error asking for a publication autorun. Re-reading the same native query within one computation reuses its listener. On rerun, dependencies follow the new selector and the computation releases obsolete listeners after the run. [Mixed Mongo and external publication tests](./mixed.tests.js)
+
+**Errors, gaps and cleanup.** A thrown or rejected read, rejected registration, invalid snapshot or terminal observer error reaches the active reactive read. An unhandled failure in a publication can stop its subscription. A stopped computation discards late results and errors. The adapter owns reconnection. After a gap, establish the listener again and invalidate, or emit a fresh complete snapshot. Signals during a read can coalesce into a later pass. After changes settle and a refresh succeeds, the client sees the current result. It can skip intermediate states.
+
+Make cleanup callable as soon as registration starts. A `watch` handle must settle a pending `ready` on stop and release timers, sockets and listeners, including handles that finish registering late. For `observe`, unsubscribe must work before the first `next`. The package calls cleanup on release and ignores late callbacks. It does not await asynchronous teardown. Adapters using asynchronous teardown must handle its errors. [Lifecycle and error tests](./external.tests.js)
+
+## Sharing an authorized query
+
+Use `find(selector, options).share(scope)` when the selected rows and their public fields are safe for every subscriber in that scope. Authorize the subscription first and include all row restrictions in the query. A scope is a trusted, nonempty string supplied by the server. It identifies readers allowed to reuse a result and grants no permissions itself. Use `'public'` for public data. For tenant data, verify membership reactively, include the tenant in the selector, and include every visibility distinction in the query or scope. Leave user-dependent sources isolated if their inputs cannot express that distinction. Shared reads run detached from the first subscriber's publication context.
+
+`share(scope)` returns a new cursor. One collection instance in one process shares only matching scopes and exact EJSON selectors and options, including sort-key order. A shared `watch` query reads once for initial subscribers and refreshes once per coalesced signal. A shared `observe` query opens one native listener. Each consumer gets a copy of the snapshot and owns its own DDP publication. A changed result schedules each dependent autorun independently. An equal result skips those reruns. Switching queries or stopping the last consumer drops the cached rows and detaches the listener. A `fetchAsync()` outside a computation always makes a fresh one-shot read.
+
+The optional third constructor argument, e.g. `new ExternalCollection(name, source, { maxConcurrentReads: 4 })`, limits concurrent shared signal-based reads on that instance. The default is eight, including initial reads. Each query has at most one running read and one pending refresh. Choose the limit against the database pool or API quota. An in-flight read occupies a slot until the driver settles, even if its last subscriber leaves. Set a source-side statement or request timeout when reads can hang. Native SDK subscriptions and isolated reads retain their own scheduling.
 
 ## PostgreSQL notification setup
 
@@ -30,9 +105,59 @@ The first installation needs a listener login with `CREATE` on the schema and `T
 
 If migrations already install a trigger, pass its channel name, for example `channel: 'tasks_changed'`. The adapter then issues `LISTEN` directly and leaves setup to the migration. Keep this option for a deployment using the original demo trigger if you want to reuse it.
 
+## PostgreSQL operation inventory
+
+| Operation | Supported behavior |
+| --- | --- |
+| `find(selector, options)`, `cursor.fetchAsync()` | One schema-qualified table. Equality on allowed columns and `_id`, joined with AND. SQL null matches null. Sort directions are `1` or `-1`. A nonnegative integer limit includes zero. Primary key ascending breaks ties and supplies the default order. |
+| Returning a cursor or cursor array | Returned external and Mongo cursors can coexist under different DDP names. The existing duplicate collection-name rule applies within a publication. Separate subscriptions may overlap under the default Meteor merge strategy. Set a local Minimongo sort to display a window in order. PostgreSQL collation and null ordering can differ from the client's sort. |
+| `insertAsync(doc)` | Requires an explicit string `_id`. Returns that ID. The SQL schema owns defaults, constraints and nullability. |
+| `updateAsync(id, fields)`, `removeAsync(id)` | Single primary key. Update patches the listed fields, preserves the others and rejects an empty patch or a primary-key change. Both return the affected-row count, including zero. |
+| Projections and types | The configured columns are the publishable field allowlist. Text primary key `id` maps to `_id` without numeric coercion. Supported field values are strings, booleans, safe integers and SQL null. Supply a custom source for composite keys, date/decimal conversion, joins or a different public schema. |
+| Other Meteor operations | This facade has no sync reads/writes, `findOneAsync`, `countAsync`, raw Mongo collection, Mongo modifiers/operators, offsets, upsert, multi-update, per-query projection, ordered observe callbacks, or client mutations. Unsupported query keys/options and omitted write capabilities raise errors. Use the application's own `pg` client for native SQL. |
+
+For example, `await Tasks.updateAsync('first', { done: true })` patches one row and returns the affected-row count. Both adapter writes and direct SQL writes fire the table trigger. The demo's Meteor shell script inserts a task, updates its title, reads it back and removes it. [Run the CRUD example](../../examples/postgres/crud.sh)
+
+The PostgreSQL adapter parameterizes all values, including limits, and accepts lowercase identifiers from server configuration (up to 63 ASCII characters, starting with a letter, followed by letters, digits or underscores). The application chooses authorized predicates in its publication using trusted information such as `this.userId`. Reject unauthorized access before returning a cursor. Keep credentials, the pool and CRUD on the server. If exposing a Meteor method, authenticate it and authorize that row and operation independently. The example has public read access and includes zero DDP write methods. [Parameterized queries and identifiers](https://node-postgres.com/features/queries)
+
+An established listener retries after driver `error` or `end`, with delays from 100 ms to 5 s. It registers `LISTEN` again and invalidates so current queries see commits missed during the gap. A silent network failure can take longer to detect. The last consumer releases the listening connection and reconnect timer. [node-postgres client events](https://node-postgres.com/apis/client) · [Real disconnect test](../../examples/postgres/tests/postgres.test.mjs)
+
+## Firestore query subscriptions
+
+`firestoreSource({ query, mapDocument })` accepts a server-side function that builds a native Firestore query from the allowed selector and options. The application chooses the query vocabulary and maps each document to public EJSON fields with a stable `_id`. The demo accepts a boolean `done` filter, descending priority and a limit of 1 to 10. Document ID breaks ties. Map SDK-specific values such as timestamps or references explicitly. This adapter is read-only. The example writes from a separate process using the native SDK. [Example query and projection](../../examples/firestore/server/main.js)
+
+The Node SDK's `Query.onSnapshot` supplies both the initial result and later results, including changes in membership of a limited window. The adapter forwards `snapshot.docs` in query order. Each changed result can rerun its autorun without an additional `Query.get()`. An ordinary one-shot `fetchAsync()` calls `get()` once. The SDK manages the transport. In the emulator test, the original listener receives an update committed while its TCP connection was down. If the SDK reports a terminal listener error, a fresh subscription is required. [Reconnect test](../../examples/firestore/tests/reconnect.test.mjs) · [Firestore query API](https://docs.cloud.google.com/nodejs/docs/reference/firestore/latest/firestore/query) · [Listener lifecycle and errors](https://firebase.google.com/docs/firestore/query-data/listen)
+
+## Extending to an API or webhook
+
+A verified webhook, SDK callback, SSE message or WebSocket message can wake the same autorun. Choose the source contract based on what the provider delivers. The runnable Gitea example uses an issue webhook and a bounded REST read. [Try the local example](../../examples/gitea/README.md)
+
+| What the service provides | How to connect it |
+| --- | --- |
+| A readable snapshot and a change signal | Implement `read` and `watch(invalidate)`. Call `invalidate()` once the updated snapshot is readable and again after reconnecting across a gap. |
+| A subscription delivering the initial query result and complete updates | Use `observe(selector, options, { next, error })` for reactive reads. Pass complete ordered snapshots to `next` and return the unsubscribe function. Supply `read` for one-shot access. |
+| Only row deltas or transient messages | Use a snapshot endpoint if available. Otherwise the adapter must bootstrap and maintain the query's state, stable IDs and membership, and handle gaps or replay before it can emit complete results. |
+| REST reads without any change feed | A `watch` can start a polling timer, call `invalidate()` on each tick and clear the timer in `stop()`. Choose the interval according to the provider's rate limits and acceptable staleness. |
+
+Gitea's example publishes the three newest open issues from one public repository. An issue write through its REST API or UI sends a signed webhook. The receiver increments one repository revision in the shared Meteor Mongo database. Each process with subscribers observes that revision and re-reads current issues from Gitea. A delivery that never reaches the receiver can leave an active view stale until another delivery or fresh subscription. For stronger recovery, the adapter can add a periodic refresh or provider replay. [Try a write from another process](../../examples/gitea/README.md#run) · [Verify delivery across two Meteor instances](../../examples/gitea/README.md#verify)
+
+## Cost and evolution
+
+One active signal-based collection instance owns one change listener per Meteor process. A PostgreSQL table notification can still require a read for every distinct active query on that table, even when its result stays equal. Shared queries reduce repeated source work. DDP still maintains each subscriber's document ownership and sends its changes separately. Both source protocols process complete result windows. Mongo-specific count and returned-cursor optimizations continue to apply to eligible Mongo cursors.
+
+A local probe connected 100 independent DDP clients to one Meteor process. The controlled source returned one document with a 5 ms asynchronous delay. These are counts per update and time to the last client's change over three updates.
+
+| Queries across 100 subscribers | Source reads per update | Last client received the change |
+| --- | ---: | ---: |
+| Same query, default isolation | 100 | 595 to 603 ms |
+| Same query and shared public scope | 1 | 14 to 16 ms |
+| 100 distinct scoped queries, concurrency 8 | 100 | 76 to 79 ms |
+
+Production capacity depends on query diversity, query cost, window size and DDP fan-out. Measure reads per signal, database pool wait time and subscriber delivery latency with real data. Routing invalidations by tenant or indexed key could reduce work for many disjoint queries. Durable logical decoding would also require consistent bootstrap, replay and window membership handling.
+
 ## Starting point and design decision
 
-The baseline is `release/1.2.0` at `60bec1e`, the head of PR 11 against `master`, with package version `1.2.0-beta.3`. The PR adds nested publication autoruns, deferred readiness across async work, reuse and ownership of returned Mongo observers, query dependency options, and safe subscription metadata across identity changes. The extension leaves the existing runtime and its npm dependency graph intact. The compatibility matrix in the repository runs Meteor 3.3.2 and 3.6. Its historical benchmark locks use `mongo@2.1.4` and `mongo@2.6.0` respectively. The runnable 3.6 example locks `mongo@2.6.1`, `ddp-server@3.6.1`, `minimongo@2.2.2`, and `pg@8.23.1`. [PR 11](https://github.com/nachocodoner/meteor-reactive-publish/pull/11) · [Publication options](../../PUBLICATION-OPTIONS.md) · [Example lock](../../examples/postgres/.meteor/versions)
+The v2 experiment started from `release/1.2.0` at `60bec1e` (PR 11 against `master`, package version `1.2.0-beta.3`). The PR adds nested publication autoruns, deferred readiness across async work, reuse and ownership of returned Mongo observers, query dependency options, and safe subscription metadata across identity changes. The optional server module uses that publication lifecycle. Applications supply their external drivers. The compatibility matrix in the repository runs Meteor 3.3.2 and 3.6. Its historical benchmark locks use `mongo@2.1.4` and `mongo@2.6.0` respectively. The runnable 3.6 example locks `mongo@2.6.1`, `ddp-server@3.6.1`, `minimongo@2.2.2`, and `pg@8.23.1`. [PR 11](https://github.com/nachocodoner/meteor-reactive-publish/pull/11) · [Publication options](../../PUBLICATION-OPTIONS.md) · [Example lock](../../examples/postgres/.meteor/versions)
 
 | Approach | What it provides | Cost or limitation |
 | --- | --- | --- |
@@ -68,86 +193,11 @@ PostgreSQL's ordinary `LISTEN` API subscribes to named channels. A trigger can i
 
 Logical decoding can resume from a slot and may replay changes after a crash. A production consumer must handle duplicate delivery and the effect of lag on retained WAL. Replication publication row filters and column lists can reduce the stream for a table. A joined, aggregated, permission-filtered or limited result still needs application logic or another maintained relation. [Logical decoding and slots](https://www.postgresql.org/docs/17/logicaldecoding-explanation.html) · [Publication semantics](https://www.postgresql.org/docs/17/logical-replication-publication.html) · [Replication configuration](https://www.postgresql.org/docs/17/logical-replication-config.html) · [Replication privileges](https://www.postgresql.org/docs/17/logical-replication-security.html)
 
-## Source contract and guarantees
+## Beta API review
 
-- `read(selector, options)` returns a complete array of plain EJSON documents or a promise for it. Each row has a distinct, stable, nonempty string `_id`. Choose a separate DDP collection name for each identity namespace. Object prototype property names are reserved. Top-level field names cannot contain dots or begin with `$`. Omit a field to clear it in a later snapshot. Use `null` to publish an explicit null value.
-- `watch(invalidate)` synchronously returns `{ ready: Promise, stop() }`. Resolve `ready` after the listener is active. Reject it if initial registration fails. `stop()` detaches resources, including a pending registration, and settles any outstanding readiness wait. Call `invalidate()` after the underlying data is visible to a new read and after reconnecting across a gap. It schedules work and returns immediately. The callback never waits for a publication to finish.
-- Sources that can subscribe to query results may implement `observe(selector, options, { next, error })` in place of `watch`. Return an unsubscribe function synchronously. Deliver the complete ordered result to `next(rows)` once the subscription is established (use `[]` for an empty result), then again whenever it changes. Initial delivery and subsequent updates come from the same listener. After a temporary gap the provider must deliver the current result. Report a terminal failure through `error(cause)`. The facade cancels the listener and surfaces the failure on the reactive read. If both protocols are supplied, reactive reads use `observe`.
-- `insert(document)`, `update(id, fields)` and `remove(id)` are optional. Calling a missing write method rejects with the operation name. Keep the native client or pool in application code for transactions and source-specific queries.
-- `find` constructs a query. An unconsumed cursor opens no listener. `fetchAsync()` outside a computation calls `read` once. Inside an autorun it registers the dependency before awaiting readiness. A `watch` consumer then calls `read`. An `observe` consumer uses the latest delivered snapshot, including on the first run. Returning the cursor from `this.autorun` or `Meteor.publishReactive` follows the same path and publishes the rows.
-- Within one computation, a native query listener survives a rerun with the same collection, selector and options, including sort-key order. A changed snapshot invalidates that computation. An EJSON-equal snapshot leaves it alone. Each read gets its own copy. Independent computations keep separate native listeners by default.
-- A signal during an in-flight read schedules another pass. Bursts can coalesce. After changes settle and reads succeed, the client converges to current state and may skip intermediate transactions. A stopped computation discards both late results and late errors. An active read error still reaches the publication. An already running driver query can finish in the pool.
-- On a rerun, AsyncTracker replaces the prior dependency edges. A new selector reads its own snapshot. When the run finishes it releases obsolete sources and native query listeners. Stopping a computation immediately detaches its native listeners, even while waiting for an initial result, and ignores late callbacks. Nested computations inherit Reactive Publish's existing parent-stop behavior. The final PostgreSQL consumer releases the shared listener, its connection and its reconnect timer.
-- An established PostgreSQL listener retries after driver `error` or `end`, with delays from 100 ms to 5 s. Successful re-registration signals a full refresh. Detection time for a silent network failure depends on TCP keepalive and the host. The last delivered view may remain visible during an outage. Initial registration failures and snapshot query errors propagate to the publication. After such an error, the application can start a fresh subscription. [node-postgres client events](https://node-postgres.com/apis/client)
+The walkthrough uses only the public constructor, a cursor and a publication. Adapter authors choose the change protocol according to what the service can deliver. Two improvements emerged while checking the beta. Both are proposals.
 
-## Sharing an authorized query
-
-Use `find(selector, options).share(scope)` when the selected rows and their public fields are safe for every subscriber in that scope. Authorize the subscription first and include all row restrictions in the query. A scope is a trusted, nonempty string supplied by the server. It identifies readers allowed to reuse a result and grants no permissions itself. Use `'public'` for public data. For tenant data, verify membership reactively, include the tenant in the selector, and include every visibility distinction in the query or scope. Leave user-dependent sources isolated if their inputs cannot express that distinction. Shared reads run detached from the first subscriber's publication context.
-
-One collection instance in one process shares only exact EJSON scopes, selectors and options, including sort-key order. A shared `watch` query reads once for initial subscribers and refreshes once per coalesced signal. A shared `observe` query opens one native listener. Each consumer gets a copy of the snapshot and owns its own DDP publication. A changed result schedules each dependent autorun independently. An equal result skips those reruns. Switching queries or stopping the last consumer drops the cached rows and detaches the listener. A `fetchAsync()` outside a computation always makes a fresh one-shot read.
-
-The optional third constructor argument, e.g. `new ExternalCollection(name, source, { maxConcurrentReads: 4 })`, limits concurrent shared signal-based reads on that instance. The default is eight, including initial reads. Each query has at most one running read and one pending refresh. Choose the limit against the database pool or API quota. An in-flight read occupies a slot until the driver settles, even if its last subscriber leaves. Set a source-side statement or request timeout when reads can hang. Native SDK subscriptions and isolated reads retain their own scheduling.
-
-## PostgreSQL operation inventory
-
-| Operation | Supported behavior |
-| --- | --- |
-| `find(selector, options)`, `cursor.fetchAsync()` | One schema-qualified table. Equality on allowed columns and `_id`, joined with AND. SQL null matches null. Sort directions are `1` or `-1`. A nonnegative integer limit includes zero. Primary key ascending breaks ties and supplies the default order. |
-| Returning a cursor or cursor array | Returned external and Mongo cursors can coexist under different DDP names. The existing duplicate collection-name rule applies within a publication. Separate subscriptions may overlap under the default Meteor merge strategy. Set a local Minimongo sort to display a window in order. PostgreSQL collation and null ordering can differ from the client's sort. |
-| `insertAsync(doc)` | Requires an explicit string `_id`. Returns that ID. The SQL schema owns defaults, constraints and nullability. |
-| `updateAsync(id, fields)`, `removeAsync(id)` | Single primary key. Update patches the listed fields, preserves the others and rejects an empty patch or a primary-key change. Both return the affected-row count, including zero. |
-| Projections and types | The configured columns are the publishable field allowlist. Text primary key `id` maps to `_id` without numeric coercion. Supported field values are strings, booleans, safe integers and SQL null. Supply a custom source for composite keys, date/decimal conversion, joins or a different public schema. |
-| Other Meteor operations | This facade has no sync reads/writes, `findOneAsync`, `countAsync`, raw Mongo collection, Mongo modifiers/operators, offsets, upsert, multi-update, per-query projection, ordered observe callbacks, or client mutations. Unsupported query keys/options and omitted write capabilities raise errors. Use the application's own `pg` client for native SQL. |
-
-The PostgreSQL adapter parameterizes all values, including limits, and accepts simple quoted identifiers from server configuration. The application chooses authorized predicates in its publication using trusted information such as `this.userId`. Reject unauthorized access before returning a cursor. Keep credentials, the pool and CRUD on the server. If exposing a Meteor method, authenticate it and authorize that row and operation independently. The example has public read access and includes zero DDP write methods. [Parameterized queries and identifiers](https://node-postgres.com/features/queries)
-
-## Extending to an API or webhook
-
-A verified webhook, SDK callback, SSE message or WebSocket message can wake the same autorun. Choose the source contract based on what the provider delivers. The runnable Gitea example uses an issue webhook and a bounded REST read. [Try the local example](../../examples/gitea/README.md)
-
-| What the service provides | How to connect it |
-| --- | --- |
-| A readable snapshot and a change signal | Implement `read` and `watch(invalidate)`. Call `invalidate()` once the updated snapshot is readable and again after reconnecting across a gap. |
-| A subscription delivering the initial query result and complete updates | Use `observe(selector, options, { next, error })` for reactive reads. Pass complete ordered snapshots to `next` and return the unsubscribe function. Supply `read` for one-shot access. |
-| Only row deltas or transient messages | Use a snapshot endpoint if available. Otherwise the adapter must bootstrap and maintain the query's state, stable IDs and membership, and handle gaps or replay before it can emit complete results. |
-| REST reads without any change feed | A `watch` can start a polling timer, call `invalidate()` on each tick and clear the timer in `stop()`. Choose the interval according to the provider's rate limits and acceptable staleness. |
-
-For a single-process service, a verified receiver can emit a local event.
-
-```js
-const Issues = new ExternalCollection('public_issues', {
-  async read({ project }) {
-    const issues = await service.listIssues(project);
-    return issues.map(({ id, title }) => ({ _id: String(id), title }));
-  },
-  watch(invalidate) {
-    events.on('issuesChanged', invalidate);
-    return {
-      ready: Promise.resolve(),
-      stop() { events.off('issuesChanged', invalidate); },
-    };
-  },
-});
-```
-
-The runnable Gitea example distributes the signal by incrementing one repository revision in the shared Meteor Mongo database. Each process with subscribers observes that revision and reads current issues from Gitea. A provider that can silently drop webhooks needs periodic invalidation or replay for recovery. An asynchronous external subscription should attach before its initial read and signal again after resubscribing. [Cross-process example](../../examples/gitea/README.md)
-
-## Firestore query subscriptions
-
-`firestoreSource({ query, mapDocument })` accepts a server-side function that builds a native Firestore query from the allowed selector and options. The application chooses supported filters, order and limit, and maps each Firestore document to public EJSON fields with a stable `_id`. Map SDK-specific values such as timestamps or document references explicitly when exposing them. This adapter implements reactive and one-shot reads. The example uses the native SDK in a separate process for writes. [Example query and projection](../../examples/firestore/server/main.js)
-
-The Node SDK's `Query.onSnapshot` supplies both the initial result and later results, including changes in membership of a limited window. The adapter forwards `snapshot.docs` in query order. Each changed result can rerun its autorun without an additional `Query.get()`. An ordinary one-shot `fetchAsync()` calls `get()` once. The SDK manages the transport. In the emulator test, the original listener receives an update committed while its TCP connection was down. If the SDK reports a terminal listener error, a fresh subscription is required. [Reconnect test](../../examples/firestore/tests/reconnect.test.mjs) · [Firestore query API](https://docs.cloud.google.com/nodejs/docs/reference/firestore/latest/firestore/query) · [Listener lifecycle and errors](https://firebase.google.com/docs/firestore/query-data/listen)
-
-## Cost and evolution
-
-One active signal-based collection instance owns one change listener per Meteor process. A PostgreSQL table notification can still require a read for every distinct active query on that table, even when its result stays equal. Shared queries reduce repeated source work. DDP still maintains each subscriber's document ownership and sends its changes separately. Both source protocols process complete result windows. Mongo-specific count and returned-cursor optimizations continue to apply to eligible Mongo cursors.
-
-A local probe connected 100 independent DDP clients to one Meteor process. The controlled source returned one document with a 5 ms asynchronous delay. These are counts per update and time to the last client's change over three updates.
-
-| Queries across 100 subscribers | Source reads per update | Last client received the change |
-| --- | ---: | ---: |
-| Same query, default isolation | 100 | 595 to 603 ms |
-| Same query and shared public scope | 1 | 14 to 16 ms |
-| 100 distinct scoped queries, concurrency 8 | 100 | 76 to 79 ms |
-
-Production capacity depends on query diversity, query cost, window size and DDP fan-out. Measure reads per signal, database pool wait time and subscriber delivery latency with real data. Routing invalidations by tenant or indexed key could reduce work for many disjoint queries. Durable logical decoding would also require consistent bootstrap, replay and window membership handling.
+| Current friction | Smallest change to consider | Compatibility |
+| --- | --- | --- |
+| A signal-based service can reject initial `watch` registration, but once `ready` resolves there is no dedicated way to report a permanent failure. For example, a provider can report that it revoked a webhook subscription while clients still see the last result. Today the adapter must recover or surface the failure through a later read and invalidation. | Give `watch` an optional terminal-error callback, with the same active-reader and cleanup semantics as `observe`'s `error`. | Existing one-argument watchers could continue working. A watcher that uses the new callback would explicitly opt into terminal failure. [Change protocols](#source-contract-and-guarantees) |
+| The PostgreSQL adapter returns a string ID from insert and a row count from update or remove. The facade types all three results as `Promise<unknown>`, so TypeScript callers must narrow even a PostgreSQL update count before using it as a number. | Preserve source-specific write result types through the factory and collection, keeping `unknown` as the fallback for unspecified sources. | A declaration improvement can retain the current JavaScript methods, return values and read-only rejection behavior. [Public types](../../external.d.ts) · [PostgreSQL writes](../../lib/ExternalSources/postgres.js) |
