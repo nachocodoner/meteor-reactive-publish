@@ -1,0 +1,21 @@
+{
+  "name": "firestore-publication-example",
+  "private": true,
+  "scripts": {
+    "start": "node ../run.mjs app",
+    "emulator": "npx --yes firebase-tools@15.37.0 emulators:start --only firestore --project demo-reactive-publish",
+    "seed": "node seed.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@babel/runtime": "7.29.7",
+    "@google-cloud/firestore": "9.4.1",
+    "meteor-node-stubs": "1.2.30"
+  },
+  "meteor": {
+    "mainModule": {
+      "server": "server/main.js",
+      "client": "client/shared/main.js"
+    }
+  }
+}

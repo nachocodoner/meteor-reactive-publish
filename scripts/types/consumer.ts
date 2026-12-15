@@ -8,6 +8,11 @@ import {
   ReactiveVarAsync,
   type PublicationAutorunOptions,
 } from 'meteor/nachocodoner:reactive-publish';
+import {
+  RemoteCollection,
+  type RemoteAdapter,
+  type RemoteCursor,
+} from 'meteor/nachocodoner:reactive-publish/remote';
 
 const Posts = new Mongo.Collection<{ _id: string; title: string }>('posts');
 const pageSize = new ReactiveVarAsync(10);
@@ -72,3 +77,34 @@ const incompatibleOptions = {
 AsyncTracker.autorun(() => {}, incompatibleOptions);
 // @ts-expect-error A standalone autorun does not publish a returned cursor.
 AsyncTracker.autorun(() => {}, { returnedCursorStrategy: 'incremental' });
+
+const RemotePosts = new RemoteCollection('public_posts', {
+  read: () => [{ _id: 'p', score: 1 }],
+  subscribe: () => ({ ready: Promise.resolve(), stop() {} }),
+});
+Meteor.publish('remote.publicPosts', function () {
+  this.autorun(() => RemotePosts.find().share('public'));
+});
+RemotePosts.find()
+  .fetchAsync()
+  .then((rows) => rows[0].score.toFixed());
+// @ts-expect-error Sharing requires an explicit string scope.
+RemotePosts.find().share();
+
+const adapter = {
+  read: async () => [{ _id: 'task', title: 'Review' }],
+  subscribe(refresh) {
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  },
+} satisfies RemoteAdapter<{ _id: string; title: string }>;
+const Tasks = new RemoteCollection('tasks', adapter);
+const tasks: RemoteCursor<{ _id: string; title: string }> = Tasks.find();
+Meteor.publishReactive('tasks', () => tasks);
+// @ts-expect-error The collection infers the type of the fields from read().
+Tasks.updateAsync('task', { title: false });
+new RemoteCollection('leaky', {
+  read: () => [],
+  // @ts-expect-error A signal listener must supply cleanup synchronously.
+  subscribe: async () => () => {},
+});

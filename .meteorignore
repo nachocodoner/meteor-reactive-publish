@@ -18,3 +18,11 @@ node_modules/
 /dist/
 *.cpuprofile
 *.heapsnapshot
+
+# These modules are registered explicitly for the server in package.js.
+/remote.js
+/lib/ExternalSources/
+
+# Adapter contract tests and standalone demonstration apps.
+/extensions/
+/examples/

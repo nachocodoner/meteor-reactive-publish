@@ -1,0 +1,8 @@
+meteor-base
+ecmascript
+mongo
+tracker
+static-html
+webapp
+nachocodoner:reactive-publish
+shell-server

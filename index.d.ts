@@ -1,3 +1,4 @@
+import './remote';
 import type { SubscriptionDataMethods } from './reactive-publish';
 export * from './reactive-publish';
 
