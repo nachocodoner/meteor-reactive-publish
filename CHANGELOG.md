@@ -4,6 +4,25 @@ All changes to `nachocodoner:reactive-publish` are documented here.
 
 ---
 
+## [1.2.0] Reactive Publication Performance
+
+### What's new
+
+- Reuse observers for unchanged queries, release unused observers and cleanup callbacks, and wait for initial asynchronous publication work before marking a subscription ready. Documents stay on the client while any publication autorun still owns them.
+- Nest publication autoruns so a child can react to its own inputs without repeating a parent lookup. Children keep their own dependencies across `await` and stop with their parent.
+- Tune individual autoruns with `countDependencies: 'membership'`, `cursorDependencies: 'onRead'`, and `returnedCursorStrategy: 'incremental'`. [Options and examples](./PUBLICATION-OPTIONS.md)
+- Generate native TypeScript declarations with `meteor types` on Meteor 3.6 and later. Apps using `zodern:types` can keep their existing setup.
+
+### Fixes and upgrading
+
+- Preserve documents emitted by custom cursor hooks when an observer is reused. Keep returned cursors live with both native Mongo and Redis Oplog while tracking only publication reads with `onRead`.
+- Keep subscription metadata scoped to the current publication across login and logout, and allow initialization to retry after an error.
+- Client `sub.setData()` waits for the server to accept the write. Await or handle the returned promise: it can reject if the subscription stops or the connection is interrupted. Interrupted writes are not replayed automatically. [Subscription data behavior](./README.md#reactive-derived-data-publish)
+
+In the recorded beta benchmark, upgrading from 1.1.1 took **29.7% less Meteor process CPU per write** and lowered **p95 client update latency by 27.3%** with identical DDP traffic. The benchmark used a sorted feed on Meteor 3.6; gains depend on the workload. [Measurements](./bench/PUBLICATION-MEASUREMENTS.md#what-an-upgrade-gives-you-by-default)
+
+---
+
 ## [1.2.0-beta.3]
 
 - Serialize subscription metadata initialization, writes and cleanup when login or logout recreates a publication under the same subscription ID. Concurrent `setData` calls could previously fail with a duplicate metadata ID, including on stable 1.1.1.
