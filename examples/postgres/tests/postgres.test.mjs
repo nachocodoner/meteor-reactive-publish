@@ -70,6 +70,21 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
     });
     await listener.ready;
     assert.equal((await source.read())[0]._id, 'first');
+
+    // Check rollback before a committed write can leave a notification pending.
+    const before = snapshots.length;
+    await external.query('BEGIN');
+    await external.query(
+      'UPDATE ' + schema + ".tasks SET title='invisible' WHERE id='first'"
+    );
+    await external.query('ROLLBACK');
+    await wait(100);
+    assert.equal(snapshots.length, before);
+    assert.equal(
+      (await source.read({ _id: 'first' }))[0].title,
+      'Inspect the publication'
+    );
+
     const quoted = "Today's task";
     assert.equal(
       await source.insert({ _id: 'test', title: quoted, priority: 100 }),
@@ -85,19 +100,6 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
     await until(() => snapshots.at(-1)?.[0]?.title === 'patched');
     assert.equal(await source.remove('test'), 1);
     await until(() => snapshots.at(-1)?.[0]?._id === 'first');
-
-    const before = snapshots.length;
-    await external.query('BEGIN');
-    await external.query(
-      'UPDATE ' + schema + ".tasks SET title='invisible' WHERE id='first'"
-    );
-    await external.query('ROLLBACK');
-    await wait(100);
-    assert.equal(snapshots.length, before);
-    assert.equal(
-      (await source.read({ _id: 'first' }))[0].title,
-      'Inspect the publication'
-    );
 
     // End the actual listener session; write while the replacement cannot connect.
     await clients[0].end();
