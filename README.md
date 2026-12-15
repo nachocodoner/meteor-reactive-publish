@@ -42,6 +42,14 @@ From your Meteor application, install the current stable release.
 meteor add nachocodoner:reactive-publish
 ```
 
+If you already use the package, update it from your application.
+
+```sh
+meteor update nachocodoner:reactive-publish
+```
+
+If your app pins the 1.2.0 beta, replace that constraint with `meteor add nachocodoner:reactive-publish@=1.2.0`.
+
 <details>
 <summary>Try the upcoming v2 beta in your own app</summary>
 
@@ -105,7 +113,7 @@ The client subscribes to `myFeed` once. Posts arrive in its `Posts` collection, 
 
 #### Nest an autorun inside a lookup
 
-> Starting with `nachocodoner:reactive-publish@1.2.0-beta.0`
+> Available in `nachocodoner:reactive-publish` 1.2.0 and later.
 
 Suppose the same feed should show the five newest posts the user follows, with a button to load more. The parent autorun looks up the user's followed post IDs. The child uses those IDs and the requested page size to select the posts. While that child is active, it can reuse its cursor whenever the query stays the same.
 
@@ -227,8 +235,10 @@ Tracker.autorun(async () => {
   console.log('Total posts:', await sub.data('countAll'));
 });
 
-// Adjust published window without restarting
-sub.setData('limit', 20);
+// Adjust the window without restarting the subscription.
+sub.setData('limit', 20).catch((error) => {
+  console.error('Could not update the page size:', error);
+});
 ```
 
 #### External reactive source
@@ -426,7 +436,7 @@ The change wakes the publication autorun, `read` returns an empty list and the t
 
 ## Choosing an autorun option
 
-> Starting with `nachocodoner:reactive-publish@1.2.0-beta.0`
+> Available in `nachocodoner:reactive-publish` 1.2.0 and later.
 
 Each autorun can have its own settings. `countDependencies` and `cursorDependencies` control which changes trigger a rerun. `returnedCursorStrategy` controls how Meteor watches the returned documents when the query changes.
 
@@ -550,7 +560,7 @@ With the default settings, `1.2.0-beta.0` used **about 30% less server CPU per w
 
 ## TypeScript Support
 
-> Starting with `nachocodoner:reactive-publish@1.2.0-beta.0`
+> Available in `nachocodoner:reactive-publish` 1.2.0 and later.
 
 Meteor 3.6 and later can load the package’s native TypeScript declarations for package exports, publication helpers, subscription data and autorun options. For example, the scrolling subscription can specify the type of the total it reads.
 
@@ -595,7 +605,7 @@ avoids downloading additional browsers. Every PR runs lint, the benchmark harnes
 tests, and client/server package tests on Meteor 3.3.2 and 3.6. The `test:types`
 check generates the declarations in a Meteor 3.6 app and type-checks its package imports.
 Publish with Meteor 3.6 or later to include native declaration metadata.
-`npm run publish -- --release 3.6.1` stages the Atmosphere package in a temporary
+`npm run publish -- --release 3.6.3` stages the Atmosphere package in a temporary
 directory before publishing, excluding the benchmark and repository npm files.
 Pull requests that change the package runtime, its build configuration or the core test runner also run Meteor's core package tests. Each Mongo backend runs once on unmodified core and once with this package loaded. The same checks run on pushes to `master` and can be started manually. [Core verification guide](./bench/CORE-TESTING.md)
 
