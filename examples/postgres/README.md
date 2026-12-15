@@ -1,6 +1,6 @@
 # Publish open tasks from PostgreSQL
 
-This demo uses `postgresSource`, the PostgreSQL adapter included in the Reactive Publish v2 beta. Edit a row with SQL and watch the browser's list of the three highest-priority open tasks update in Minimongo.
+This demo uses the built-in `postgresAdapter`. Edit a row with SQL and watch the browser's list of the three highest-priority open tasks update in Minimongo.
 
 ## Run
 

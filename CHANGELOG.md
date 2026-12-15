@@ -4,7 +4,14 @@ All changes to `nachocodoner:reactive-publish` are documented here.
 
 ---
 
-## [2.0.0-beta.0] (unreleased)
+## [2.0.0-beta.1] Simpler Remote Collection adapters
+
+- Write a [custom adapter](./README.md#write-a-task-adapter) with `read` and `subscribe(refresh)`. Return an unsubscribe function for immediate listeners or `{ ready, stop }` for asynchronous setup. Use `observe` when a service delivers complete query results.
+- **Breaking change from beta.0:** replace `/external` with `/remote` and `watch` with `subscribe`. Import `RemoteCollection`, `postgresAdapter` and `firestoreAdapter` in place of `ExternalCollection`, `postgresSource` and `firestoreSource`. The TypeScript types are now `RemoteAdapter<T>` and `RemoteCursor<T>`. [Adapter guide](./extensions/external-sources/README.md)
+
+---
+
+## [2.0.0-beta.0]
 
 - Add Remote Collections for publishing live queries from PostgreSQL, Firestore and services with webhooks. The server returns an `ExternalCollection` cursor from a publication autorun, and clients query the published documents in Minimongo. [Publish open tasks from PostgreSQL](./README.md#publish-open-tasks-from-postgresql)
 - Add `cursor.share(scope)` for identical authorized queries on one collection instance. Concurrent subscribers can reuse one read or native listener. Signal-based shared queries coalesce refreshes and limit concurrent reads. The default keeps each subscriber's query isolated.

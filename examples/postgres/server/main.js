@@ -1,9 +1,9 @@
 import { publishOpenTasks } from './shared/publish';
 import pg from 'pg';
 import {
-  ExternalCollection,
-  postgresSource,
-} from 'meteor/nachocodoner:reactive-publish/external';
+  RemoteCollection,
+  postgresAdapter,
+} from 'meteor/nachocodoner:reactive-publish/remote';
 
 const config = {
   connectionString:
@@ -16,9 +16,9 @@ const pool = new pg.Pool(config);
 pool.on('error', (error) =>
   console.error('Idle PostgreSQL connection', error.message)
 );
-export const Tasks = new ExternalCollection(
+export const Tasks = new RemoteCollection(
   'external_tasks',
-  postgresSource({
+  postgresAdapter({
     table: 'tasks',
     columns: ['title', 'done', 'priority'],
     pool,

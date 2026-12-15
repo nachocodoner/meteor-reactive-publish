@@ -66,12 +66,12 @@ test('benchmark package snapshots include declarations from the selected revisio
   );
   await fs.appendFile(shared, '\nexport type Count = number;');
   assert.notEqual((await sourceInfo(root)).hash, native.hash);
-  for (const name of ['external.js', '.meteorignore']) {
+  for (const name of ['external.js', 'remote.js', '.meteorignore']) {
     await fs.writeFile(path.join(root, name), '');
   }
   assert.deepEqual(
     (await sourceInfo(root)).names,
-    [...native.names, 'external.js', '.meteorignore'].sort()
+    [...native.names, 'external.js', 'remote.js', '.meteorignore'].sort()
   );
 });
 

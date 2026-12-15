@@ -23,8 +23,9 @@
   - [Nest an autorun inside a lookup](#nest-an-autorun-inside-a-lookup)
   - [Publish derived data](#reactive-derived-data-publish)
   - [Remote Collections](#remote-collections)
-    - [Publish open tasks from PostgreSQL](#publish-open-tasks-from-postgresql)
     - [Write a task adapter](#write-a-task-adapter)
+    - [Publish open tasks from PostgreSQL](#publish-open-tasks-from-postgresql)
+    - [Connect a REST API or a live query](./extensions/external-sources/README.md)
 - [Choosing an autorun option](#choosing-an-autorun-option)
   - [Recount when documents enter or leave a query](#recount-when-documents-enter-or-leave-a-query)
   - [Return a live cursor without repeating the lookup](#return-a-live-cursor-without-repeating-the-lookup)
@@ -334,31 +335,45 @@ export default function AuthorStats() {
 
 ### Remote Collections
 
-Remote Collections let you publish query results from another data source. Return an `ExternalCollection` cursor from a publication, then subscribe and query the published rows in Minimongo on the client. Your data stays in the source you already use. Use the built-in adapters for PostgreSQL and Firestore, or [write an adapter](#write-a-task-adapter) for another source.
+> Available in `nachocodoner:reactive-publish` 2.0 and later.
 
-#### Publish open tasks from PostgreSQL
+Suppose your tasks live in another app. You can publish the number of open tasks with `this.setData()`. What if you want to show the tasks themselves, filter them on the client and see a task disappear when someone completes it in the other app?
 
-Start with the [PostgreSQL example setup](./examples/postgres/README.md#run) to create the `tasks` table and load the sample rows. Install the driver with `meteor npm install pg` and set `DATABASE_URL` on the server. Add this publication in `server/main.js`.
+A Remote Collection lets you publish those documents to Minimongo. You can keep your existing driver and use the built-in [PostgreSQL](#publish-open-tasks-from-postgresql) or [Firestore](./examples/firestore/README.md) adapter. For another source, start with two questions:
+
+- **How do I get the tasks?** `read` returns the current list, or a promise for it. Give each document a stable string `_id`.
+- **How do I know the list changed?** `subscribe(refresh)` connects your listener. Call `refresh()` when the new data is available and return a function that removes the listener.
+
+#### Write a task adapter
+
+**1. Publish a list on the server.** To try this without a database, use an array for the tasks and Node's `EventEmitter` for changes. Put this in `server/main.js`:
 
 ```javascript
-import pg from 'pg';
+import { EventEmitter } from 'node:events';
 import { Meteor } from 'meteor/meteor';
-import { ExternalCollection, postgresSource } from 'meteor/nachocodoner:reactive-publish/external';
+import { RemoteCollection } from 'meteor/nachocodoner:reactive-publish/remote';
 
-const config = { connectionString: process.env.DATABASE_URL };
-const pool = new pg.Pool(config);
-pool.on('error', (error) => console.error(error.message));
-const Tasks = new ExternalCollection('external_tasks', postgresSource({
-  table: 'tasks', columns: ['title', 'done', 'priority'],
-  pool, createClient: () => new pg.Client(config),
-}));
+const changes = new EventEmitter();
+let openTasks = [{ _id: 'first', title: 'Review the draft', priority: 1 }];
 
-Meteor.publishReactive('tasks.open', () =>
-  Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 })
-);
+const Tasks = new RemoteCollection('external_tasks', {
+  read: () => openTasks,
+  subscribe(refresh) {
+    changes.on('change', refresh);
+    return () => changes.off('change', refresh);
+  },
+});
+
+Meteor.publishReactive('tasks.open', () => Tasks.find());
+
+// Simulate an update from another app.
+export function setOpenTasks(rows) {
+  openTasks = rows;
+  changes.emit('change');
+}
 ```
 
-In `client/main.js`, subscribe to `tasks.open`. Use the same `external_tasks` collection name to read the published rows in Minimongo.
+**2. Read the tasks on the client.** In `client/main.js`, use the same collection name (`external_tasks`) and subscribe to the publication (`tasks.open`):
 
 ```javascript
 import { Meteor } from 'meteor/meteor';
@@ -367,55 +382,57 @@ import { Tracker } from 'meteor/tracker';
 
 const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
 const sub = Meteor.subscribe('tasks.open');
+
 Tracker.autorun(() => {
   if (!sub.ready()) return;
   console.table(Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch());
 });
 ```
 
-Start the app with `meteor` and open the browser console. The first subscription sets up the table trigger; the database role needs `CREATE` on the schema and `TRIGGER` on the table. Mark a task done in `psql`.
-
-```sql
-UPDATE public.tasks SET done = true WHERE id = 'first';
-```
-
-When the change commits, the publication reads the top three open tasks again. “Inspect the publication” disappears from the browser console even though the edit came from outside Meteor. For a source that delivers the current query result directly, see the [Firestore example](./examples/firestore/README.md).
-
-#### Write a task adapter
-
-For another data source, supply a read function and a way to hear about changes. To try it with one public task in memory, replace the PostgreSQL server example with the code below. Keep the same `client/main.js`.
-
-```javascript
-import { EventEmitter } from 'node:events';
-import { Meteor } from 'meteor/meteor';
-import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
-
-const changes = new EventEmitter();
-let openTasks = [{ _id: 'first', title: 'Review the draft', priority: 1 }];
-
-const Tasks = new ExternalCollection('external_tasks', {
-  read: () => openTasks,
-  watch(invalidate) {
-    changes.on('change', invalidate);
-    return { ready: Promise.resolve(), stop: () => changes.off('change', invalidate) };
-  },
-});
-
-export function setOpenTasks(rows) {
-  openTasks = rows;
-  changes.emit('change');
-}
-
-Meteor.publishReactive('tasks.open', () => Tasks.find());
-```
-
-Add `shell-server` with `meteor add shell-server`, then start the app and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list.
+**3. Try a change.** Run `meteor add shell-server`, start the app with `meteor` and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list:
 
 ```javascript
 require('/server/main.js').setOpenTasks([]);
 ```
 
-The change wakes the publication autorun, `read` returns an empty list and the task disappears. A webhook can trigger the same refresh while `read` fetches rows from a REST API. [See the Gitea webhook](./examples/gitea/README.md#how-it-works) · [Adapter guide](./extensions/external-sources/README.md)
+The browser now logs an empty list. The event called `refresh()`, so the publication ran `read` again and Meteor removed the task from Minimongo. When the last subscriber leaves, Reactive Publish calls the cleanup function returned by `subscribe`.
+
+To connect a real service, replace the array with an API call and trigger the refresh from a [webhook](./examples/gitea/README.md#how-it-works). If your SDK sends the updated list itself, use [`observe` instead of `subscribe`](./extensions/external-sources/README.md#use-a-query-subscription) to avoid fetching it again.
+
+#### Publish open tasks from PostgreSQL
+
+Use the [same client](#write-a-task-adapter) with the built-in `postgresAdapter`. Follow the [PostgreSQL setup](./examples/postgres/README.md#run) to create the sample table and set `DATABASE_URL`. In your Meteor app, run `meteor npm install pg` and use this `server/main.js`:
+
+```javascript
+import pg from 'pg';
+import { Meteor } from 'meteor/meteor';
+import { RemoteCollection, postgresAdapter } from 'meteor/nachocodoner:reactive-publish/remote';
+
+const config = { connectionString: process.env.DATABASE_URL };
+const pool = new pg.Pool(config);
+pool.on('error', (error) => console.error(error.message));
+
+const Tasks = new RemoteCollection('external_tasks', postgresAdapter({
+  table: 'tasks',
+  columns: ['title', 'done', 'priority'],
+  pool,
+  createClient: () => new pg.Client(config),
+}));
+
+Meteor.publishReactive('tasks.open', () =>
+  Tasks.find({ done: false }, { sort: { priority: -1 }, limit: 3 })
+);
+```
+
+Start `meteor` and open the browser console. The first subscription [sets up a table trigger](./extensions/external-sources/REFERENCE.md#postgresql-notification-setup). That step requires `CREATE` on the schema and `TRIGGER` on the table. Mark a task done in `psql`:
+
+```sql
+UPDATE public.tasks SET done = true WHERE id = 'first';
+```
+
+When the transaction commits, PostgreSQL notifies the adapter on a separate connection. The publication reads the top three open tasks again and “Inspect the publication” disappears. The same thing happens when another app writes through its own driver.
+
+The subscription gives the client read access. On the server you can keep writing through `pg` or use the adapter's [optional `insertAsync`, `updateAsync` and `removeAsync` methods](./extensions/external-sources/REFERENCE.md#postgresql-operation-inventory).
 
 ## Choosing an autorun option
 

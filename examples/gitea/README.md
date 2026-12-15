@@ -45,7 +45,7 @@ The `Issues` adapter listens for that signal. Each time it arrives, `read` fetch
 
 ```js
 // In the Issues adapter
-watch: (invalidate) => watchIssueChanges(repository, invalidate)
+subscribe: (refresh) => watchIssueChanges(repository, refresh)
 ```
 
 The publication returns the three newest issues. The browser sees each update through Minimongo.

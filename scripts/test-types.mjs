@@ -45,7 +45,7 @@ try {
       fs.readFileSync(path.join(isopacks, file), 'utf8')
     );
     assert.equal(
-      resources.some((r) => r.path === 'external.js'),
+      resources.some((r) => r.path === 'remote.js'),
       server
     );
     assert.equal(

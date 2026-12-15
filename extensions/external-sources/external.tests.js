@@ -5,8 +5,9 @@ import {
   AsyncTracker,
   ReactiveVarAsync,
 } from 'meteor/nachocodoner:reactive-publish';
-import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish-external';
+import { RemoteCollection } from 'meteor/nachocodoner:reactive-publish/remote';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
 function deferred() {
   let resolve;
@@ -31,9 +32,9 @@ function fixture(name, ready = Promise.resolve()) {
       stats.reads++;
       return [{ _id: group }];
     },
-    watch(invalidate) {
+    subscribe(refresh) {
       stats.starts++;
-      stats.notify = invalidate;
+      stats.notify = refresh;
       return {
         ready,
         stop() {
@@ -42,8 +43,48 @@ function fixture(name, ready = Promise.resolve()) {
       };
     },
   };
-  return { collection: new ExternalCollection(name, source), source, stats };
+  return { collection: new RemoteCollection(name, source), source, stats };
 }
+
+Tinytest.addAsync(
+  'Remote collections - one listener refreshes shared and isolated reads until the last stop',
+  async () => {
+    const events = new EventEmitter();
+    let revision = 0;
+    const tasks = new RemoteCollection('tasks', {
+      read: () => [{ _id: 'task', revision }],
+      subscribe(refresh) {
+        events.on('change', refresh);
+        return () => events.off('change', refresh);
+      },
+    });
+    const cursor = tasks.find();
+    await cursor.fetchAsync();
+    assert.equal(events.listenerCount('change'), 0);
+
+    const values = [];
+    const readers = [cursor, cursor.share('public')].map((query, i) =>
+      AsyncTracker.autorun(async () => {
+        values[i] = (await query.fetchAsync())[0].revision;
+      })
+    );
+    try {
+      await until(() => values[0] === 0 && values[1] === 0);
+      assert.equal(events.listenerCount('change'), 1);
+      revision++;
+      events.emit('change');
+      await until(() => values[0] === 1 && values[1] === 1);
+      readers[0].stop();
+      revision++;
+      events.emit('change');
+      await until(() => values[1] === 2);
+      assert.equal(values[0], 1);
+    } finally {
+      readers.forEach((reader) => reader.stop());
+    }
+    assert.equal(events.listenerCount('change'), 0);
+  }
+);
 
 Tinytest.addAsync(
   'External sources - share, replace and release dependencies',
@@ -177,7 +218,7 @@ Tinytest.addAsync(
 );
 
 const mongo = new Mongo.Collection('mixed_source_mongo');
-const external = new ExternalCollection('mixed_source_external', {
+const external = new RemoteCollection('mixed_source_external', {
   read({ group, scope }) {
     return group === 'first'
       ? [
@@ -186,8 +227,8 @@ const external = new ExternalCollection('mixed_source_external', {
         ]
       : [{ _id: scope, nullable: null }, { _id: scope + 'new' }];
   },
-  watch() {
-    return { ready: Promise.resolve(), stop() {} };
+  subscribe() {
+    return () => {};
   },
 });
 Meteor.publish('mixedSourcesTest', async function (scope) {
@@ -207,7 +248,7 @@ Tinytest.addAsync(
       stops = 0,
       error,
       rows;
-    source.watch = () => ({
+    source.subscribe = () => ({
       ready:
         ++starts === 1
           ? Promise.reject(new Error('listener unavailable'))
@@ -247,7 +288,7 @@ Tinytest.addAsync(
     const observers = [];
     let reads = 0,
       group = 'a';
-    const collection = new ExternalCollection('stream', {
+    const collection = new RemoteCollection('stream', {
       async read() {
         reads++;
         return [{ _id: 'once' }];
@@ -303,7 +344,7 @@ Tinytest.addAsync(
   'External sources - independent native subscriptions converge during an in-flight run',
   async () => {
     const observers = [];
-    const stream = new ExternalCollection('stream', {
+    const stream = new RemoteCollection('stream', {
       read() {
         throw new Error('Unexpected refetch');
       },
@@ -356,7 +397,7 @@ Tinytest.addAsync(
     for (const phase of ['initial error', 'live error', 'pending stop']) {
       let events,
         stops = 0;
-      const collection = new ExternalCollection('stream', {
+      const collection = new RemoteCollection('stream', {
         read() {
           throw new Error('Unexpected refetch');
         },
@@ -442,7 +483,7 @@ Tinytest.addAsync(
   'External sources - scoped listeners retire independently and preserve sort key order',
   async () => {
     const listeners = [];
-    const collection = new ExternalCollection('native', {
+    const collection = new RemoteCollection('native', {
       read() {
         throw new Error('Unexpected one-shot read');
       },
@@ -508,7 +549,7 @@ Tinytest.addAsync(
       running = 0,
       peak = 0,
       revision = 0;
-    const collection = new ExternalCollection(
+    const collection = new RemoteCollection(
       'bounded',
       {
         async read({ group }) {
@@ -519,7 +560,7 @@ Tinytest.addAsync(
           running--;
           return [{ _id: group, value }];
         },
-        watch(signal) {
+        subscribe(signal) {
           notify = signal;
           return { ready: Promise.resolve(), stop() {} };
         },
@@ -564,14 +605,14 @@ Meteor.publish('externalChildFailure', function (scope) {
   this.onStop(() => {
     pendingChildren.delete(scope);
   });
-  const rows = new ExternalCollection('external_child_rows', {
+  const rows = new RemoteCollection('external_child_rows', {
     async read({ current, value }) {
       if (current) return [{ _id: scope, value }];
       return new Promise((resolve, reject) => {
         state.fail = () => reject(new Meteor.Error('external-read-failed'));
       });
     },
-    watch() {
+    subscribe() {
       return { ready: Promise.resolve(), stop() {} };
     },
   });
@@ -600,7 +641,7 @@ Tinytest.addAsync(
   async () => {
     let next,
       stops = 0;
-    const collection = new ExternalCollection('pending', {
+    const collection = new RemoteCollection('pending', {
       read() {
         return [];
       },
@@ -641,7 +682,7 @@ Tinytest.addAsync(
     let opens = 0,
       stops = 0,
       rows;
-    const collection = new ExternalCollection('mixed', {
+    const collection = new RemoteCollection('mixed', {
       read() {
         return [];
       },

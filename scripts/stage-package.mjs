@@ -13,11 +13,11 @@ export function stagePackage(destination) {
     'README.md',
     'package.js',
     'main.js',
-    'external.js',
+    'remote.js',
     'lib',
     'index.d.ts',
     'index.native.d.ts',
-    'external.d.ts',
+    'remote.d.ts',
     'reactive-publish.d.ts',
     'package-types.json',
   ]) {

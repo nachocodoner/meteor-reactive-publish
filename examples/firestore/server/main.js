@@ -1,14 +1,14 @@
 import { FieldPath } from '@google-cloud/firestore';
 import {
-  ExternalCollection,
-  firestoreSource,
-} from 'meteor/nachocodoner:reactive-publish/external';
+  RemoteCollection,
+  firestoreAdapter,
+} from 'meteor/nachocodoner:reactive-publish/remote';
 import { db } from './database.mjs';
 import { publishOpenTasks } from './shared/publish';
 
-const Tasks = new ExternalCollection(
+const Tasks = new RemoteCollection(
   'external_tasks',
-  firestoreSource({
+  firestoreAdapter({
     query(selector, options) {
       // This demo supports the public tasks query used by both applications.
       if (

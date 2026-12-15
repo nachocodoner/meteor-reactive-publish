@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
-import { postgresSource } from '../../../lib/ExternalSources/postgres.js';
+import { postgresAdapter } from '../../../lib/ExternalSources/postgres.js';
 
 const config = {
   connectionString:
@@ -40,7 +40,7 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
     await external.query(
       'ALTER TABLE ' + schema + '.tasks ADD COLUMN note text'
     );
-    const source = postgresSource({
+    const source = postgresAdapter({
       pool,
       schema,
       table: 'tasks',
@@ -60,7 +60,7 @@ test('real PostgreSQL CRUD, commit visibility and resnapshot after a missed noti
     });
     const snapshots = [];
     let snapshotError;
-    listener = source.watch(() => {
+    listener = source.subscribe(() => {
       source.read({ done: false }, { sort: { priority: -1 }, limit: 1 }).then(
         (rows) => snapshots.push(rows),
         (error) => {
@@ -137,7 +137,7 @@ test('automatic setup is concurrent, persistent and compatible with a migration-
   const admin = new pg.Client(config);
   const handles = [];
   const source = (options = {}, readOnly = false) =>
-    postgresSource({
+    postgresAdapter({
       pool,
       schema,
       table: 'items',
@@ -151,7 +151,7 @@ test('automatic setup is concurrent, persistent and compatible with a migration-
       ...options,
     });
   const watch = (adapter, notify = () => {}) => {
-    const handle = adapter.watch(notify);
+    const handle = adapter.subscribe(notify);
     handles.push(handle);
     return handle.ready;
   };
@@ -229,7 +229,7 @@ test('indexed primary-key read and mixed null filters on a populated table', asy
       'INSERT INTO lookup SELECT i::text, NULL FROM generate_series(1,100000) i'
     );
     await client.query('ANALYZE lookup');
-    const source = postgresSource({
+    const source = postgresAdapter({
       schema: 'pg_temp',
       table: 'lookup',
       columns: ['label'],

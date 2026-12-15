@@ -1,39 +1,41 @@
-declare module 'meteor/nachocodoner:reactive-publish/external' {
+declare module 'meteor/nachocodoner:reactive-publish/remote' {
   type Row = { _id: string };
   type Query = Record<string, unknown>;
   type MaybePromise<T> = T | Promise<T>;
-  type Watch = (invalidate: () => void) => {
-    ready: Promise<void>;
-    stop(): void;
-  };
+  /** Return cleanup immediately, or a handle if registration needs time. */
+  type Subscribe = (
+    refresh: () => void
+  ) => (() => void) | { ready: Promise<void>; stop(): void };
   type Observe<T> = (
     selector: Query,
     options: Query,
     callbacks: { next(rows: T[]): void; error(cause: unknown): void }
   ) => () => void;
 
-  export type ExternalSource<T extends Row> = {
+  /** Provide read and either a change signal (subscribe) or live query results (observe). */
+  export type RemoteAdapter<T extends Row> = {
+    /** Return the complete current result. Each document needs a stable string _id. */
     read(selector: Query, options: Query): MaybePromise<T[]>;
     insert?(doc: T): unknown;
     update?(id: string, fields: Partial<Omit<T, '_id'>>): unknown;
     remove?(id: string): unknown;
   } & (
-    | { watch: Watch; observe?: Observe<T> }
-    | { observe: Observe<T>; watch?: Watch }
+    | { subscribe: Subscribe; observe?: Observe<T> }
+    | { observe: Observe<T>; subscribe?: Subscribe }
   );
 
-  export interface ExternalCursor<T extends Row> {
-    share(scope: string): ExternalCursor<T>;
+  export interface RemoteCursor<T extends Row> {
+    share(scope: string): RemoteCursor<T>;
     fetchAsync(): Promise<T[]>;
   }
 
-  export class ExternalCollection<T extends Row = Row & Query> {
+  export class RemoteCollection<T extends Row = Row & Query> {
     constructor(
       name: string,
-      source: ExternalSource<T>,
+      adapter: RemoteAdapter<T>,
       options?: { maxConcurrentReads?: number }
     );
-    find(selector?: Query, options?: Query): ExternalCursor<T>;
+    find(selector?: Query, options?: Query): RemoteCursor<T>;
     insertAsync(document: T): Promise<unknown>;
     updateAsync(id: string, fields: Partial<Omit<T, '_id'>>): Promise<unknown>;
     removeAsync(id: string): Promise<unknown>;
@@ -46,7 +48,7 @@ declare module 'meteor/nachocodoner:reactive-publish/external' {
     ): Promise<{ rows: Query[]; rowCount: number | null }>;
   }
 
-  export function postgresSource<T extends Row = Row & Query>(options: {
+  export function postgresAdapter<T extends Row = Row & Query>(options: {
     pool: PgQueryable;
     createClient(): PgQueryable & {
       connect(): Promise<unknown>;
@@ -58,9 +60,9 @@ declare module 'meteor/nachocodoner:reactive-publish/external' {
     columns: string[];
     schema?: string;
     channel?: string;
-  }): ExternalSource<T>;
+  }): RemoteAdapter<T>;
 
-  export function firestoreSource<D, T extends Row>(options: {
+  export function firestoreAdapter<D, T extends Row>(options: {
     query(
       selector: Query,
       options: Query
@@ -72,5 +74,5 @@ declare module 'meteor/nachocodoner:reactive-publish/external' {
       ): () => void;
     };
     mapDocument(document: D): T;
-  }): ExternalSource<T>;
+  }): RemoteAdapter<T>;
 }

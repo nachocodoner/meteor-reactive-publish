@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
-import { firestoreSource } from '../../../lib/ExternalSources/firestore.js';
+import { firestoreAdapter } from '../../../lib/ExternalSources/firestore.js';
 import { db } from '../server/database.mjs';
 
 test('Firestore delivers initial and live rows via one native listener and zero get calls', async () => {
@@ -12,7 +12,7 @@ test('Firestore delivers initial and live rows via one native listener and zero 
     listens = 0,
     stops = 0;
   // Count calls at the SDK boundary while using the real emulator for both paths.
-  const source = firestoreSource({
+  const source = firestoreAdapter({
     query: () => ({
       get() {
         reads++;

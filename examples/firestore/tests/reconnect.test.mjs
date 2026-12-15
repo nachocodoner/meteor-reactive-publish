@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
 import test from 'node:test';
 import { Firestore } from '@google-cloud/firestore';
-import { firestoreSource } from '../../../lib/ExternalSources/firestore.js';
+import { firestoreAdapter } from '../../../lib/ExternalSources/firestore.js';
 import { db } from '../server/database.mjs';
 
 test('Firestore resumes a query after a write during a lost connection', async () => {
@@ -35,7 +35,7 @@ test('Firestore resumes a query after a write during a lost connection', async (
   const reader = new Firestore({ projectId: 'demo-reactive-publish' });
   process.env.FIRESTORE_EMULATOR_HOST = emulator;
   const ref = db.collection('reconnect-' + randomUUID()).doc('item');
-  const source = firestoreSource({
+  const source = firestoreAdapter({
     query: () => reader.collection(ref.parent.path),
     mapDocument: (doc) => ({ _id: doc.id, value: doc.get('value') }),
   });

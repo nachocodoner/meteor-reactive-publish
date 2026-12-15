@@ -1,6 +1,6 @@
 Package.describe({
   name: 'nachocodoner:reactive-publish',
-  version: '2.0.0-beta.0',
+  version: '2.0.0-beta.1',
   summary: 'Reactive publish for Meteor with async support',
   git: 'https://github.com/nachocodoner/meteor-reactive-publish',
   documentation: 'README.md',
@@ -25,7 +25,7 @@ Package.onUse(function (api) {
       [
         'index.d.ts',
         'reactive-publish.d.ts',
-        'external.d.ts',
+        'remote.d.ts',
         'package-types.json',
       ],
       'server'
@@ -66,8 +66,8 @@ Package.onUse(function (api) {
   api.mainModule('main.js', ['client', 'server']);
   api.addFiles(
     [
-      'external.js',
-      'lib/ExternalSources/ExternalCollection.js',
+      'remote.js',
+      'lib/ExternalSources/RemoteCollection.js',
       'lib/ExternalSources/SharedReads.js',
       'lib/ExternalSources/firestore.js',
       'lib/ExternalSources/postgres.js',

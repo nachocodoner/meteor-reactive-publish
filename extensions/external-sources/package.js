@@ -1,16 +1,10 @@
 Package.describe({
-  name: 'nachocodoner:reactive-publish-external',
-  version: '0.2.0-beta.0',
-  summary: 'Experimental reactive publications from external data sources',
+  name: 'nachocodoner:reactive-publish-remote-tests',
+  summary: 'Remote Collection adapter contract tests',
 });
 
 Package.onUse(function (api) {
   api.versionsFrom('3.3.2');
-  api.use(
-    ['ecmascript', 'nachocodoner:reactive-publish@2.0.0-beta.0'],
-    'server'
-  );
-  api.mainModule('server.js', 'server');
 });
 
 Package.onTest(function (api) {
@@ -21,7 +15,6 @@ Package.onTest(function (api) {
     'mongo',
     'nachocodoner:reactive-publish',
   ]);
-  api.use('nachocodoner:reactive-publish-external', 'server');
   api.addFiles('external.tests.js', 'server');
   api.addFiles('mixed.tests.js', 'client');
 });

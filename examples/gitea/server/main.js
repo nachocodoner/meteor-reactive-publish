@@ -1,6 +1,6 @@
 import { Meteor } from 'meteor/meteor';
 import { WebApp } from 'meteor/webapp';
-import { ExternalCollection } from 'meteor/nachocodoner:reactive-publish/external';
+import { RemoteCollection } from 'meteor/nachocodoner:reactive-publish/remote';
 import { issueWebhook } from './webhook.mjs';
 import { notifyIssueChange, watchIssueChanges } from './issueChanges';
 
@@ -17,7 +17,7 @@ WebApp.handlers.post(
   )
 );
 
-const Issues = new ExternalCollection('gitea_issues', {
+const Issues = new RemoteCollection('gitea_issues', {
   async read({ state }, { limit }) {
     const url = new URL(
       'http://127.0.0.1:3309/api/v1/repos/' + repository + '/issues'
@@ -33,7 +33,7 @@ const Issues = new ExternalCollection('gitea_issues', {
       title,
     }));
   },
-  watch: (invalidate) => watchIssueChanges(repository, invalidate),
+  subscribe: (refresh) => watchIssueChanges(repository, refresh),
 });
 
 Meteor.publish('gitea.openIssues', function () {

@@ -43,7 +43,12 @@ export async function sourceInfo(source) {
   const packageFiles = (await fs.readdir(source)).filter(
     (name) =>
       name.endsWith('.d.ts') ||
-      ['external.js', '.meteorignore', 'package-types.json'].includes(name)
+      [
+        'external.js',
+        'remote.js',
+        '.meteorignore',
+        'package-types.json',
+      ].includes(name)
   );
   const names = [
     'package.js',

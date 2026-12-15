@@ -20,9 +20,9 @@ node_modules/
 *.heapsnapshot
 
 # These modules are registered explicitly for the server in package.js.
-/external.js
+/remote.js
 /lib/ExternalSources/
 
-# Compatibility package and standalone demonstration apps.
+# Adapter contract tests and standalone demonstration apps.
 /extensions/
 /examples/

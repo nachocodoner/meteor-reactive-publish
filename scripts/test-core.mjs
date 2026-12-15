@@ -407,6 +407,7 @@ try {
         name === 'package.js' ||
         name === 'main.js' ||
         name === 'external.js' ||
+        name === 'remote.js' ||
         (name.startsWith('lib/') &&
           name.endsWith('.js') &&
           !name.endsWith('.tests.js') &&
