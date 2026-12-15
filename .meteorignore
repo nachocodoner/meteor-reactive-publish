@@ -1,3 +1,20 @@
-eslint.config.js
-meteor-core/
-scripts/
+# Repository tooling and internal benchmark material.
+/bench/
+/scripts/
+/meteor-core/
+/eslint.config.js
+/EXPERIMENTAL-REACTIVITY.md
+
+# Package.onTest explicitly adds these files to the test build.
+*.tests.js
+/lib/testHelpers.js
+
+# Local npm files used by repository tooling.
+/package-lock.json
+node_modules/
+
+# Generated builds and diagnostic captures.
+/build/
+/dist/
+*.cpuprofile
+*.heapsnapshot
