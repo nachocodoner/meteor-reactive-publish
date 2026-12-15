@@ -1,9 +1,9 @@
-# Repository tooling and internal benchmark material.
+# Repository documentation and development tooling.
+/docs/
 /bench/
 /scripts/
 /meteor-core/
 /eslint.config.js
-/EXPERIMENTAL-REACTIVITY.md
 
 # Package.onTest explicitly adds these files to the test build.
 *.tests.js

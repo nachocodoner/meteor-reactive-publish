@@ -25,10 +25,9 @@ const report = {
     'Compiled production and test watch sets, matching Meteor Isopack.getSourceFilesUnderSourceRoot source selection. This is not an upload or a publish command.',
   packages: [],
 };
-const repositoryDirectories = /^(bench|scripts|meteor-core|build|dist)\//;
+const repositoryDirectories = /^(docs|bench|scripts|meteor-core|build|dist)\//;
 const repositoryFiles = new Set([
   'eslint.config.js',
-  'EXPERIMENTAL-REACTIVITY.md',
   'package.json',
   'package-lock.json',
 ]);

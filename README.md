@@ -10,7 +10,7 @@
 
 - 🧵 Use `AsyncTracker` and `ReactiveVarAsync` with async code on the client and server
 
-🔥 [**Learn about the motivation**](./MOTIVATION.md) for reviving this package for Meteor 3.
+🔥 [**Learn about the motivation**](https://github.com/nachocodoner/meteor-reactive-publish/blob/master/docs/MOTIVATION.md) for reviving this package for Meteor 3.
 
 ## Contents
 
@@ -143,7 +143,7 @@ export function showMorePosts() {
 
 Loading more reruns only the child and skips the user lookup. With `cursorDependencies: 'onRead'` on the child, editing a title goes straight to the client through the live cursor. Changing the followed IDs reruns the parent and replaces the child. If the list is empty, the subscription withdraws its posts.
 
-Nesting is useful when the lookup changes less often than the child’s filter or page size. In the benchmark, changing the child’s filter 20 times avoided all 20 repeat lookups. [Nested benchmark](./bench/PUBLICATION-MEASUREMENTS.md#nested-autoruns) · [Options for a nested autorun](./PUBLICATION-OPTIONS.md#options-for-a-nested-autorun)
+Nesting is useful when the lookup changes less often than the child’s filter or page size. In the benchmark, changing the child’s filter 20 times avoided all 20 repeat lookups. [Nested benchmark](./bench/PUBLICATION-MEASUREMENTS.md#nested-autoruns) · [Options for a nested autorun](https://github.com/nachocodoner/meteor-reactive-publish/blob/master/docs/PUBLICATION-OPTIONS.md#options-for-a-nested-autorun)
 
 #### Time-based queries
 
@@ -423,7 +423,7 @@ Meteor.publish('myFeed.withOptions', function () {
 });
 ```
 
-In the saved-post benchmark, adding this option to `'onRead'` used **about 61% less server CPU per list edit** and cut client update time **about 52% at the 95th percentile**. It opened more observers at startup and took longer to become ready, so it fits feeds that stay open across many list edits. [Supported queries](./PUBLICATION-OPTIONS.md#publish-a-changing-list-of-ids) · [Saved-post benchmark](./bench/PUBLICATION-MEASUREMENTS.md#incremental-observation)
+In the saved-post benchmark, adding this option to `'onRead'` used **about 61% less server CPU per list edit** and cut client update time **about 52% at the 95th percentile**. It opened more observers at startup and took longer to become ready, so it fits feeds that stay open across many list edits. [Supported queries](https://github.com/nachocodoner/meteor-reactive-publish/blob/master/docs/PUBLICATION-OPTIONS.md#publish-a-changing-list-of-ids) · [Saved-post benchmark](./bench/PUBLICATION-MEASUREMENTS.md#incremental-observation)
 
 ### Multiple autoruns
 
@@ -442,7 +442,7 @@ const sub = Meteor.subscribe('myFeed.withOptions', {
 });
 ```
 
-Each `this.autorun(fn, options)` on the server has its own settings. With `Meteor.publishReactive(name, fn, options)`, the settings apply to its single autorun. [Ticket dashboard with three autoruns](./PUBLICATION-OPTIONS.md#a-ticket-dashboard-with-three-autoruns)
+Each `this.autorun(fn, options)` on the server has its own settings. With `Meteor.publishReactive(name, fn, options)`, the settings apply to its single autorun. [Ticket dashboard with three autoruns](https://github.com/nachocodoner/meteor-reactive-publish/blob/master/docs/PUBLICATION-OPTIONS.md#a-ticket-dashboard-with-three-autoruns)
 
 With the default settings, `1.2.0-beta.0` used **about 30% less server CPU per write** than `1.1.1` in the sorted feed benchmark. Both versions sent identical updates. [Default upgrade benchmark](./bench/PUBLICATION-MEASUREMENTS.md#what-an-upgrade-gives-you-by-default)
 

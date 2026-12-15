@@ -1,6 +1,6 @@
 # Publication performance measurements
 
-These comparisons cover default upgrades, cursor reads, incremental observation, nested autoruns and application-level tuning. Each percentage applies to the workload and baseline in its section. [Publication options](../PUBLICATION-OPTIONS.md) · [Reactive count measurements](./COUNT-MEMBERSHIP.md#measured-effect)
+These comparisons cover default upgrades, cursor reads, incremental observation, nested autoruns and application-level tuning. Each percentage applies to the workload and baseline in its section. [Publication options](../docs/PUBLICATION-OPTIONS.md) · [Reactive count measurements](./COUNT-MEMBERSHIP.md#measured-effect)
 
 ## What an upgrade gives you by default
 
