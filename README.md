@@ -6,7 +6,7 @@
 
 - 📊 Publish derived data without restarting subscriptions
 
-- 🌐 Publish live PostgreSQL and Firestore queries with Remote Collections in the v2 beta
+- 🌐 Publish live queries from PostgreSQL, Firestore, and other data sources with Remote Collections
 
 - ⚙️ Supports `autorun` in publication functions for **realtime updates**
 
@@ -47,21 +47,6 @@ If you already use the package, update it from your application.
 ```sh
 meteor update nachocodoner:reactive-publish
 ```
-
-If your app pins the 1.2.0 beta, replace that constraint with `meteor add nachocodoner:reactive-publish@=1.2.0`.
-
-<details>
-<summary>Try the upcoming v2 beta in your own app</summary>
-
-The bundled examples use this checkout automatically. For your own Meteor app, link the local package and add `shell-server` to try the task example.
-
-```sh
-mkdir -p packages
-ln -s /absolute/path/to/meteor-reactive-publish packages/reactive-publish
-meteor add nachocodoner:reactive-publish shell-server
-```
-
-</details>
 
 ## Usage
 
@@ -349,13 +334,11 @@ export default function AuthorStats() {
 
 ### Remote Collections
 
-> In development for `nachocodoner:reactive-publish@2.0.0-beta.0`
-
-Remote Collections bring Meteor's live query experience beyond MongoDB. The v2 beta includes adapters for PostgreSQL and Firestore. Your data stays in its own database, and your Meteor UI can subscribe and read the results from Minimongo as usual.
+Remote Collections let you publish query results from another data source. Return an `ExternalCollection` cursor from a publication, then subscribe and query the published rows in Minimongo on the client. Your data stays in the source you already use. Use the built-in adapters for PostgreSQL and Firestore, or [write an adapter](#write-a-task-adapter) for another source.
 
 #### Publish open tasks from PostgreSQL
 
-Use the built-in `postgresSource` adapter for a `tasks` table with a text primary key named `id`. Install the driver with `meteor npm install pg` and set `DATABASE_URL` on the server.
+Start with the [PostgreSQL example setup](./examples/postgres/README.md#run) to create the `tasks` table and load the sample rows. Install the driver with `meteor npm install pg` and set `DATABASE_URL` on the server. Add this publication in `server/main.js`.
 
 ```javascript
 import pg from 'pg';
@@ -375,17 +358,32 @@ Meteor.publishReactive('tasks.open', () =>
 );
 ```
 
-The adapter sets up the table trigger when the first client subscribes. With the demo open, mark a task done in `psql`.
+In `client/main.js`, subscribe to `tasks.open`. Use the same `external_tasks` collection name to read the published rows in Minimongo.
+
+```javascript
+import { Meteor } from 'meteor/meteor';
+import { Mongo } from 'meteor/mongo';
+import { Tracker } from 'meteor/tracker';
+
+const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
+const sub = Meteor.subscribe('tasks.open');
+Tracker.autorun(() => {
+  if (!sub.ready()) return;
+  console.table(Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch());
+});
+```
+
+Start the app with `meteor` and open the browser console. The first subscription sets up the table trigger; the database role needs `CREATE` on the schema and `TRIGGER` on the table. Mark a task done in `psql`.
 
 ```sql
 UPDATE public.tasks SET done = true WHERE id = 'first';
 ```
 
-When the change commits, the publication reads the top three open tasks again. “Inspect the publication” disappears from the browser even though the edit came from outside Meteor. [Run the PostgreSQL example](./examples/postgres/README.md)
+When the change commits, the publication reads the top three open tasks again. “Inspect the publication” disappears from the browser console even though the edit came from outside Meteor. For a source that delivers the current query result directly, see the [Firestore example](./examples/firestore/README.md).
 
 #### Write a task adapter
 
-For another data source, supply a read function and a way to hear about changes. Try it with one public task in memory. In a Meteor app with the beta linked, put this in `server/main.js`.
+For another data source, supply a read function and a way to hear about changes. To try it with one public task in memory, replace the PostgreSQL server example with the code below. Keep the same `client/main.js`.
 
 ```javascript
 import { EventEmitter } from 'node:events';
@@ -411,22 +409,7 @@ export function setOpenTasks(rows) {
 Meteor.publishReactive('tasks.open', () => Tasks.find());
 ```
 
-In `client/main.js`, subscribe and read the named collection.
-
-```javascript
-import { Meteor } from 'meteor/meteor';
-import { Mongo } from 'meteor/mongo';
-import { Tracker } from 'meteor/tracker';
-
-const Tasks = new Mongo.Collection('external_tasks', { defineMutationMethods: false });
-const sub = Meteor.subscribe('tasks.open');
-Tracker.autorun(() => {
-  if (!sub.ready()) return;
-  console.table(Tasks.find({}, { sort: { priority: -1, _id: 1 } }).fetch());
-});
-```
-
-Start the app with `meteor` and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list.
+Add `shell-server` with `meteor add shell-server`, then start the app and open the browser console. You'll see “Review the draft”. In a second terminal, run `meteor shell` and clear the list.
 
 ```javascript
 require('/server/main.js').setOpenTasks([]);
@@ -556,7 +539,7 @@ const sub = Meteor.subscribe('myFeed.withOptions', {
 
 Each `this.autorun(fn, options)` on the server has its own settings. With `Meteor.publishReactive(name, fn, options)`, the settings apply to its single autorun. [Ticket dashboard with three autoruns](./PUBLICATION-OPTIONS.md#a-ticket-dashboard-with-three-autoruns)
 
-With the default settings, `1.2.0-beta.0` used **about 30% less server CPU per write** than `1.1.1` in the sorted feed benchmark. Both versions sent identical updates. [Default upgrade benchmark](./bench/PUBLICATION-MEASUREMENTS.md#what-an-upgrade-gives-you-by-default)
+During development of `1.2.0`, the default settings used **about 30% less server CPU per write** than `1.1.1` in the sorted feed benchmark. Both builds sent identical updates. [Default upgrade benchmark](./bench/PUBLICATION-MEASUREMENTS.md#what-an-upgrade-gives-you-by-default)
 
 ## TypeScript Support
 
@@ -626,7 +609,6 @@ comparison, test synchronization fixes, and remaining verification.
 
 - **Stability** ✅
     - Ensure core changes in this package don't affect Meteor core tests
-    - Release betas and RCs, with a feedback period for early adopters
 
 - **Expansion** ✅
     - Support for `AsyncTracker` and `ReactiveVarAsync` on the client
