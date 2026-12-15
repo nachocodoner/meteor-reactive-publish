@@ -14,7 +14,7 @@ With `Meteor.publishReactive(name, fn, options)`, the options apply to the one a
 
 ## Set options on individual autoruns
 
-Here is the README's feed with a different setting on each `this.autorun(fn, options)`. The first autorun reads the user's list of post IDs and returns the posts. The second counts unread notifications. [Feed with default settings](./README.md#two-autoruns-in-one-publication)
+Here is the README's feed with a different setting on each `this.autorun(fn, options)`. The first autorun reads the user's list of post IDs and returns the posts. The second counts unread notifications. [Feed with default settings](../README.md#two-autoruns-in-one-publication)
 
 ```js
 Meteor.publish('myFeed', function () {
@@ -45,7 +45,7 @@ Standalone server `AsyncTracker.autorun(fn, options)` also supports `countDepend
 
 Set an option on the `this.autorun` that does the work. A child uses the defaults when you omit its options, even if its parent has opted in. The same child can reuse its cursor and observer across reruns when its query stays the same. When the parent reruns, it stops that child, and any replacement starts with a fresh cache.
 
-In the paged feed, the child uses `cursorDependencies: 'onRead'` so a title edit reaches the client through the returned cursor. The feed uses standard observation for its sorted, limited query. [Complete nested feed](./README.md#nest-an-autorun-inside-a-lookup)
+In the paged feed, the child uses `cursorDependencies: 'onRead'` so a title edit reaches the client through the returned cursor. The feed uses standard observation for its sorted, limited query. [Complete nested feed](../README.md#nest-an-autorun-inside-a-lookup)
 
 A child that counts unread notifications can use `countDependencies: 'membership'` to skip recounts on text edits. A child that returns an eligible `$in` query can use `returnedCursorStrategy: 'incremental'` to keep observers for groups of IDs that remain selected when its list changes. [Count examples](#publish-a-count) · [Supported incremental queries](#publish-a-changing-list-of-ids)
 
@@ -70,11 +70,11 @@ Meteor.publishReactive('myOpenTicketCount', async function () {
 
 This single setting turns on read tracking throughout the autorun. For an eligible `countAsync()`, the package observes the IDs that match the selector and executes the original count when the autorun runs. Other reads keep their own dependencies. If the same autorun also fetches the tickets, title edits still update that reader and the additional count observer can cost more.
 
-The ID-only observer applies to plain, named server Mongo cursors. Explicit projections, transforms, sort, skip, limit, local cursors and custom observers keep their usual behavior. For example, an aggregation grouped by `authorId` needs to run when a post changes author, even when the total count stays the same. Project `authorId` explicitly on the cursor that provides that dependency. [Aggregation example](./README.md#derived-stats-via-aggregation)
+The ID-only observer applies to plain, named server Mongo cursors. Explicit projections, transforms, sort, skip, limit, local cursors and custom observers keep their usual behavior. For example, an aggregation grouped by `authorId` needs to run when a post changes author, even when the total count stays the same. Project `authorId` explicitly on the cursor that provides that dependency. [Aggregation example](../README.md#derived-stats-via-aggregation)
 
 The default `countDependencies: 'documents'` tracks document changes. You can also use `'membership'` with an explicit `cursorDependencies: 'onRead'`. Combining it with explicit `'onFind'` raises an error, since observing the full cursor at creation would wake the autorun on the very edits it should skip.
 
-**Expected gain.** The more writes leave membership unchanged, the more recounts a count-only publication can avoid. With four in five writes editing a title, membership tracking produced **80% fewer autorun executions** and used **about 30% less Meteor process CPU per write** than document tracking. Both delivered every count change with identical traffic. Delivery time at p95 for counts that did change was **about 9% longer**. [Count measurements](./bench/COUNT-MEMBERSHIP.md#measured-effect)
+**Expected gain.** The more writes leave membership unchanged, the more recounts a count-only publication can avoid. With four in five writes editing a title, membership tracking produced **80% fewer autorun executions** and used **about 30% less Meteor process CPU per write** than document tracking. Both delivered every count change with identical traffic. Delivery time at p95 for counts that did change was **about 9% longer**. [Count measurements](../bench/COUNT-MEMBERSHIP.md#measured-effect)
 
 ## Return a live cursor from a join
 
@@ -108,7 +108,7 @@ Supported server Mongo reads include `fetchAsync()`, `mapAsync()`, `forEachAsync
 
 **Choosing parent fields.** The example explicitly selects `_id` because the child selector uses only the parent IDs. If the function also reads a post's title, include `title` in the projection. Use the default `'onFind'` when creating a cursor is itself the signal to recompute a raw aggregation or run another side effect.
 
-**Expected gain.** In the posts-and-comments benchmark, the autorun ran **50% fewer times** and used **about 33% less Meteor CPU per write**, with identical client traffic. That comparison ran once per mode. A separate comparison with six runs per mode measured a **6.8% CPU reduction** in a deeper join that also read the comments to find their authors. [Read-tracking measurements](./bench/PUBLICATION-MEASUREMENTS.md#read-tracking)
+**Expected gain.** In the posts-and-comments benchmark, the autorun ran **50% fewer times** and used **about 33% less Meteor CPU per write**, with identical client traffic. That comparison ran once per mode. A separate comparison with six runs per mode measured a **6.8% CPU reduction** in a deeper join that also read the comments to find their authors. [Read-tracking measurements](../bench/PUBLICATION-MEASUREMENTS.md#read-tracking)
 
 ## Publish a changing list of IDs
 
@@ -135,7 +135,7 @@ The example uses `'incremental'` on its own. Editing a saved post's title can st
 
 Incremental observation supports native server Mongo queries with one top-level `$in` containing up to 256 distinct string IDs. Additional top-level filters can be scalar equality conditions, and simple field projections are supported. Other queries use standard observation, including sorted or paginated windows, nested selectors, ObjectID lists, transforms and custom cursors. Keep the default `'standard'` strategy for short-lived subscriptions or lists that rarely change.
 
-**Expected gain.** On lists with small, frequent membership changes, the saved-post query used **about 61% less Meteor process CPU per write** and client update latency at p95 fell **about 52%**. A foreign-key join on `postId` used **about 24% less CPU**, with **about 17% shorter** p95 delivery. Both the standard and incremental runs used `cursorDependencies: 'onRead'`. Incremental observation opens more observers at subscription time. The foreign-key case also increased MongoDB reads to track documents that can move between groups. [Incremental observation measurements](./bench/PUBLICATION-MEASUREMENTS.md#incremental-observation)
+**Expected gain.** On lists with small, frequent membership changes, the saved-post query used **about 61% less Meteor process CPU per write** and client update latency at p95 fell **about 52%**. A foreign-key join on `postId` used **about 24% less CPU**, with **about 17% shorter** p95 delivery. Both the standard and incremental runs used `cursorDependencies: 'onRead'`. Incremental observation opens more observers at subscription time. The foreign-key case also increased MongoDB reads to track documents that can move between groups. [Incremental observation measurements](../bench/PUBLICATION-MEASUREMENTS.md#incremental-observation)
 
 ## A ticket dashboard with three autoruns
 
@@ -192,4 +192,4 @@ import { ReactiveVarAsync } from 'meteor/nachocodoner:reactive-publish';
 const filter = new ReactiveVarAsync({ category: 'news' }, EJSON.equals);
 ```
 
-Setting the filter to another `{ category: 'news' }` leaves the feed alone. Setting it to `{ category: 'events' }` reruns the query. [Filter equality and parent projection measurements](./bench/PUBLICATION-MEASUREMENTS.md#application-level-tuning)
+Setting the filter to another `{ category: 'news' }` leaves the feed alone. Setting it to `{ category: 'events' }` reruns the query. [Filter equality and parent projection measurements](../bench/PUBLICATION-MEASUREMENTS.md#application-level-tuning)

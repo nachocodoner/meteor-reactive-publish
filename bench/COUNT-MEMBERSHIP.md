@@ -1,6 +1,6 @@
 # Reactive count measurements
 
-This comparison measured the CPU cost of publishing a count when most writes edit fields on documents already in the result. The original implementation at `b113173` enabled `cursorDependencies: 'onRead'` on both sides. It varied only the count dependency. The public option `countDependencies: 'membership'` now selects read tracking automatically. [Publication options](../PUBLICATION-OPTIONS.md)
+This comparison measured the CPU cost of publishing a count when most writes edit fields on documents already in the result. The original implementation at `b113173` enabled `cursorDependencies: 'onRead'` on both sides. It varied only the count dependency. The public option `countDependencies: 'membership'` now selects read tracking automatically. [Publication options](../docs/PUBLICATION-OPTIONS.md)
 
 ## Projection control
 

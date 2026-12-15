@@ -19,7 +19,7 @@ All changes to `nachocodoner:reactive-publish` are documented here.
 
 - Reuse observers for unchanged queries, release unused observers and cleanup callbacks, and wait for initial asynchronous publication work before marking a subscription ready. Documents stay on the client while any publication autorun still owns them.
 - Nest publication autoruns so a child can react to its own inputs without repeating a parent lookup. Children keep their own dependencies across `await` and stop with their parent.
-- Tune individual autoruns with `countDependencies: 'membership'`, `cursorDependencies: 'onRead'`, and `returnedCursorStrategy: 'incremental'`. [Options and examples](./PUBLICATION-OPTIONS.md)
+- Tune individual autoruns with `countDependencies: 'membership'`, `cursorDependencies: 'onRead'`, and `returnedCursorStrategy: 'incremental'`. [Options and examples](./docs/PUBLICATION-OPTIONS.md)
 - Generate native TypeScript declarations with `meteor types` on Meteor 3.6 and later. Apps using `zodern:types` can keep their existing setup.
 
 ### Fixes and upgrading
@@ -75,7 +75,7 @@ Pass options to `this.autorun(fn, options)` or `Meteor.publishReactive(name, fn,
 
 - Use `countDependencies: 'membership'` for counters such as the number of open tickets. It enables read tracking and skips recounts for eligible queries when field edits leave the matching IDs unchanged. The default `'documents'` tracks document changes.
 - Use `cursorDependencies: 'onRead'` for a join that reads parent documents and returns a live child cursor. Child edits reach the client through the cursor. The default `'onFind'` also tracks cursor creation.
-- Use `returnedCursorStrategy: 'incremental'` for a long-lived publication over a changing list of IDs. Eligible queries reuse observers for IDs that remain selected. The default is `'standard'`. [Examples and measured tradeoffs](./PUBLICATION-OPTIONS.md)
+- Use `returnedCursorStrategy: 'incremental'` for a long-lived publication over a changing list of IDs. Eligible queries reuse observers for IDs that remain selected. The default is `'standard'`. [Examples and measured tradeoffs](./docs/PUBLICATION-OPTIONS.md)
 
 ### TypeScript
 

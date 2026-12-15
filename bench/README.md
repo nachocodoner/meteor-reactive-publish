@@ -362,7 +362,7 @@ All outputs go under ignored `bench/results/` unless `--output` is provided. Eac
 
 The recorded Meteor 3.3.2 benchmark runs use application **Node 22.18.0** and **MongoDB 7.0.16** from that release's dev bundle. The Node executable launching `bench/cli.mjs` is the separate harness/client generator process. `doctor` prints that harness Node version, the selected Meteor runtime, the application Node executable path and version, and the Mongo version. Actual run JSON records application `metadata.node`, `metadata.meteor`, `metadata.meteorRuntime`, `metadata.mongo`, resolved `metadata.packages`, hardware, and source/harness identities.
 
-The `api.versionsFrom(['3.0.1'])` declaration in [`package.js`](../package.js) supplies package dependency version constraints; it does not select Meteor 3.0.1 for tests. Likewise, the submodule's `branch = devel` setting does not make ordinary `git submodule update --init --recursive` track the latest core: it checks out the recorded commit.
+The `api.versionsFrom(['3.0.1'])` declaration in [`package.js`](../package.js) supplies package dependency version constraints; it does not select Meteor 3.0.1 for tests.
 
 ```sh
 # Inspect the default benchmark runtime without running a workload.
